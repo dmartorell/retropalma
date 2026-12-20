@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from . import catalog, jobs, reviews, snapshots
+from . import catalog, jobs, reviews, search, snapshots
 from .model import SimulatedModel
 
 
@@ -23,7 +23,16 @@ def run(args: argparse.Namespace) -> object:
             limits = {key: vars(args)[key] for key in jobs.DEFAULT_LIMITS
                       if vars(args).get(key) is not None}
             job_id = jobs.create_fixture(db, limits=limits) if args.action == 'create' else args.id
-            if args.action == 'run':
+            if args.action == 'import':
+                if args.file and not args.authorize:
+                    raise ValueError('La importación de archivos requiere --authorize')
+                jobs.import_manual(db, workspace, job_id, authorized_file=args.file, url=args.url)
+            elif args.action == 'search':
+                jobs.collect(db, workspace, job_id, args.provider, public_query=args.public_query, limits=limits)
+            elif args.action == 'acquire':
+                jobs.collect(db, workspace, job_id, search.Commons(), authorized_candidate=args.candidate,
+                             limits=limits)
+            elif args.action == 'run':
                 jobs.run(db, workspace, job_id, SimulatedModel())
             elif args.action == 'resume':
                 jobs.resume(db, workspace, job_id, SimulatedModel(), limits=limits)
@@ -64,7 +73,22 @@ def main() -> None:
     create.add_argument('--fixture', action='store_true', required=True)
     resume = job.add_parser('resume')
     resume.add_argument('id', type=int)
-    for command in (create, resume):
+    manual = job.add_parser('import')
+    manual.add_argument('id', type=int)
+    source = manual.add_mutually_exclusive_group(required=True)
+    source.add_argument('--file', type=Path)
+    source.add_argument('--url')
+    manual.add_argument('--authorize', action='store_true')
+    find = job.add_parser('search')
+    find.add_argument('id', type=int)
+    providers = {'commons': search.Commons()}
+    find.add_argument('--provider', choices=providers, required=True)
+    find.add_argument('--public-query', required=True)
+    acquire = job.add_parser('acquire')
+    acquire.add_argument('id', type=int)
+    acquire.add_argument('candidate', type=int)
+    acquire.add_argument('--authorize', action='store_true', required=True)
+    for command in (create, resume, find, acquire):
         for key in jobs.DEFAULT_LIMITS:
             command.add_argument('--' + key.replace('_', '-'), type=int)
     authorize = job.add_parser('authorize-transfer')
@@ -94,6 +118,8 @@ def main() -> None:
     restrict.add_argument('--reason', required=True)
     args = parser.parse_args()
     try:
+        if args.command == 'job' and args.action == 'search':
+            args.provider = providers[args.provider]
         print(json.dumps(run(args), ensure_ascii=False, indent=2))
     except (OSError, sqlite3.Error, ValueError) as error:
         parser.error(str(error))

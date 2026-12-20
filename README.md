@@ -27,6 +27,30 @@ python3 -m retropalma research --workspace data/agent job status 1
 
 El encargo cubre las parcelas 1 y 2 del sector sintético A entre 1974 y 1978. El backend importa las evidencias, consulta el catálogo y registra dos propuestas pendientes. `status` muestra sus justificaciones, referencias y el historial de transiciones, llamadas y resultados. `waiting_for_review` indica que falta revisión humana. Si el workspace es anterior a los encargos, repite `init` para añadir las tablas sin borrar datos.
 
+### Búsqueda y adquisición opcionales (#7)
+
+Puerta técnica de 0A: se elige [Wikimedia Commons, API Allimages](https://www.mediawiki.org/wiki/API:Allimages). No requiere clave, dependencias ni pago. La consulta real por prefijo `Palma de Mallorca` devolvió cinco candidatos. La búsqueda de texto completo respondió dos veces con `cirrussearch-too-busy-error`. El adaptador consulta solo los cinco primeros nombres que empiezan por el prefijo, sin paginación ni filtro histórico o geográfico. Un resultado vacío no demuestra ausencia de documentación. No se validan las licencias automáticamente.
+
+Comprobación real fuera de CI, en un workspace separado. En catálogos anteriores repite `init` para añadir la tabla de candidatos. El encargo sigue siendo sintético: la consulta comprueba el proveedor, no ejecuta el piloto FMM.
+
+```sh
+rp() { python3 -m retropalma research --workspace data/search "$@"; }
+rp init
+rp job create --fixture
+rp job search 1 --provider commons --public-query 'Palma de Mallorca'
+rp job status 1
+```
+
+Antes de `job run`, el operador puede buscar o importar. Solo `job search` envía el prefijo público indicado, nunca el historial, originales ni texto del catálogo. No incluyas información privada. El resultado se guarda en `candidates`, sin descargar el original. Comprueba la ficha en Commons y los derechos de uso antes de autorizar la adquisición por ID:
+
+```sh
+rp job acquire 1 ID_CANDIDATO --authorize
+```
+
+Alternativas sin buscador: `rp job import 1 --file RUTA --authorize` importa un archivo local autorizado. `rp job import 1 --url URL` registra una referencia manual sin descargarla. Solo se aceptan URLs HTTPS directas de originales de `upload.wikimedia.org/wikipedia/commons/`, sin parámetros ni redirecciones. Autorizar la adquisición no concede permiso de transferencia a modelos.
+
+Cada búsqueda o adquisición consume una llamada de herramienta, tiempo y bytes recibidos, incluidos metadatos e intentos fallidos. Si se pausa antes de completar la operación, repite el comando con límites ampliados (por ejemplo, `--download-bytes 2000000` en total). Las descargas incompletas se reinician. Si ya consta el resultado y se agotó el presupuesto, continúa con `job resume` y el límite ampliado. El informe Markdown cuenta candidatos por origen y señala contenidos ya catalogados por hash. El snapshot JSON no incorpora candidatos.
+
 ### Derechos y transferencias
 
 `evidence show foto` muestra sus metadatos y el motivo de la restricción. Una Evidencia `reference_only` no tiene original. Para limitar el uso de una Evidencia ya adquirida, el operador puede marcarla como `private`, `restricted` o `unknown`. La restricción no borra el original local ni los Snapshots anteriores. Impide crear nuevas Propuestas, publicar las existentes o transferir el original, incluso con una autorización previa.

@@ -12,7 +12,7 @@ class Document:
     source: str
     url: str
     rights: Literal['cleared', 'reference_only']
-    original: str | None
+    original: str | bytes | None
     restriction: str | None = None
 
 

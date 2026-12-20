@@ -30,6 +30,12 @@ def initialize(workspace: Path) -> None:
                 CHECK ((rights = 'reference_only' AND sha256 IS NULL)
                     OR (rights = 'cleared' AND sha256 IS NOT NULL))
             );
+            CREATE TABLE IF NOT EXISTS candidate (
+                id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES job(id),
+                provider TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL,
+                origin TEXT NOT NULL, evidence_id TEXT REFERENCES evidence(id),
+                reused INTEGER NOT NULL DEFAULT 0, UNIQUE(job_id, provider, url, origin)
+            );
             CREATE TABLE IF NOT EXISTS evidence_restriction (
                 evidence_id TEXT PRIMARY KEY REFERENCES evidence(id),
                 kind TEXT NOT NULL CHECK (kind IN ('private', 'restricted', 'unknown', 'reference_only')),
@@ -101,7 +107,7 @@ def import_documents(db: sqlite3.Connection, workspace: Path, *,
             raise ValueError('Una Evidencia con restricciones no puede declararse autorizada')
         digest = None
         if doc.rights == 'cleared' and doc.original is not None:
-            data = doc.original.encode('utf-8')
+            data = doc.original.encode('utf-8') if isinstance(doc.original, str) else doc.original
             digest = hashlib.sha256(data).hexdigest()
             blob = workspace / 'blobs' / digest
             if blob.exists():

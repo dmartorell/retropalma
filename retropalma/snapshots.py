@@ -29,7 +29,7 @@ def _latest_decisions(db: sqlite3.Connection, job_id: int) -> list[dict[str, Any
     return [dict(row) for row in rows]
 
 
-def _report(snapshot: dict[str, Any]) -> str:
+def _report(snapshot: dict[str, Any], candidates: list[dict[str, Any]]) -> str:
     lines = [
         f"# Snapshot de investigación v{snapshot['version']}",
         '',
@@ -37,6 +37,13 @@ def _report(snapshot: dict[str, Any]) -> str:
         f"- Periodo: {snapshot['period'][0]}–{snapshot['period'][1]}",
         f"- CRS: {snapshot['crs']}",
         f"- Hash del snapshot: `{snapshot['hashes']['content_sha256']}`",
+        '',
+        '## Procedencia de los candidatos',
+        '',
+        f"- Hallazgos automáticos: {sum(c['origin'] == 'automatic' for c in candidates)}",
+        f"- Aportaciones manuales: {sum(c['origin'] == 'manual' for c in candidates)}",
+        f"- Recursos previos: {sum(c['reused'] for c in candidates)} (ya catalogados al adquirir)",
+        f"- Sin adquirir: {sum(c['evidence_id'] is None for c in candidates)}",
         '',
         '## Observaciones históricas',
         '',
@@ -91,7 +98,7 @@ def publish(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> d
         with db:
             db.execute('BEGIN IMMEDIATE')
             snapshot = _build(db, job_id, crs)
-            _write(workspace, snapshot, written)
+            _write(workspace, snapshot, written, jobs.candidates(db, job_id))
             db.execute('''
                 INSERT INTO research_snapshot(job_id, version, created_at, crs, sha256,
                                               path, report_path)
@@ -185,9 +192,10 @@ def _build(db: sqlite3.Connection, job_id: int, crs: str) -> dict[str, Any]:
     return snapshot
 
 
-def _write(workspace: Path, snapshot: dict[str, Any], written: list[Path]) -> None:
+def _write(workspace: Path, snapshot: dict[str, Any], written: list[Path],
+           candidates: list[dict[str, Any]]) -> None:
     for key, content in [('path', json.dumps(snapshot, ensure_ascii=False, indent=2) + '\n'),
-                         ('report_path', _report(snapshot))]:
+                         ('report_path', _report(snapshot, candidates))]:
         path = workspace / snapshot[key]
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open('x', encoding='utf-8') as output:

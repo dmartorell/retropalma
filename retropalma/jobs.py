@@ -8,7 +8,8 @@ import sqlite3
 from time import monotonic
 from typing import Any, Iterator
 
-from . import catalog
+from . import catalog, search
+from .fixture import Document
 from .model import Inference, RemoteModel, RemoteRequest, Step, ToolCall
 
 
@@ -66,6 +67,7 @@ def status(db: sqlite3.Connection, job_id: int) -> dict[str, Any]:
     if row is None:
         raise ValueError(f'Encargo no encontrado: {job_id}')
     job = dict(row)
+    job['candidates'] = candidates(db, job_id)
     job['period'] = [job.pop('year_from'), job.pop('year_to')]
     job['events'] = _events(db, job_id)
     steps = _history(job['events'])
@@ -76,6 +78,140 @@ def status(db: sqlite3.Connection, job_id: int) -> dict[str, Any]:
     job['proposals'] = [catalog.show_proposal(db, row[0]) for row in db.execute(
         'SELECT proposal_id FROM job_proposal WHERE job_id = ? ORDER BY rowid', (job_id,))]
     return job
+
+
+def candidates(db: sqlite3.Connection, job_id: int) -> list[dict[str, Any]]:
+    return [dict(row) for row in db.execute(
+        'SELECT * FROM candidate WHERE job_id = ? ORDER BY id', (job_id,))]
+
+
+def _register(db: sqlite3.Connection, workspace: Path, job_id: int, provider: str,
+              item: search.Candidate, origin: str, data: bytes | None = None) -> None:
+    db.execute('''INSERT OR IGNORE INTO candidate(job_id, provider, title, url, origin)
+                  VALUES (?, ?, ?, ?, ?)''', (job_id, provider, item.title, item.url, origin))
+    if data is None:
+        return
+    digest = hashlib.sha256(data).hexdigest()
+    previous = db.execute('SELECT id FROM evidence WHERE sha256 = ?', (digest,)).fetchone()
+    if previous and not catalog.reusable(db, previous[0]):
+        raise ValueError('Contenido restringido en el catálogo')
+    evidence_id = previous[0] if previous else f'sha256-{digest}'
+    registered = db.execute('''SELECT evidence_id FROM candidate
+                               WHERE job_id = ? AND provider = ? AND url = ? AND origin = ?''',
+                            (job_id, provider, item.url, origin)).fetchone()[0]
+    if registered is not None:
+        if registered != evidence_id:
+            raise ValueError('El archivo ya importado ha cambiado')
+        return
+    document = Document(evidence_id, item.title, None, None, provider, item.url, 'cleared', data)
+    catalog.import_documents(db, workspace, documents=(document,))
+    db.execute('''UPDATE candidate SET evidence_id = ?, reused = ?
+                  WHERE job_id = ? AND provider = ? AND url = ? AND origin = ? AND evidence_id IS NULL''',
+               (evidence_id, previous is not None, job_id, provider, item.url, origin))
+
+
+def import_manual(db: sqlite3.Connection, workspace: Path, job_id: int, *,
+                  authorized_file: Path | None = None, url: str | None = None) -> None:
+    with _runner(workspace, job_id), db:
+        db.execute('BEGIN IMMEDIATE')
+        if _job_state(db, job_id) != 'pending':
+            raise ValueError('Solo se admite importar antes de ejecutar el encargo')
+        if authorized_file is not None:
+            if not authorized_file.is_file() or not authorized_file.stat().st_size:
+                raise ValueError('Archivo vacío o no disponible')
+            item = search.Candidate(authorized_file.name, authorized_file.resolve().as_uri())
+            _register(db, workspace, job_id, 'local', item, 'manual', authorized_file.read_bytes())
+        elif url:
+            provider = search.Commons()
+            item = search.Candidate(url.rsplit('/', 1)[-1], provider.resource(url))
+            _register(db, workspace, job_id, provider.name, item, 'manual')
+        else:
+            raise ValueError('Se necesita un archivo autorizado o una URL')
+        _record(db, job_id, collection='manual', url=item.url, authorized=authorized_file is not None)
+
+
+def _collection_paused(db: sqlite3.Connection, job_id: int, checkpoint: _Checkpoint) -> bool:
+    return any(_pause(db, job_id, checkpoint, key, collection=True)
+               for key in ('tool_calls', 'time_seconds', 'download_bytes'))
+
+
+def collect(db: sqlite3.Connection, workspace: Path, job_id: int, provider: search.SearchProvider,
+            *, public_query: str | None = None, authorized_candidate: int | None = None,
+            limits: dict[str, int] | None = None) -> None:
+    """Operator only. No model arguments, history or catalog content leave the workspace."""
+    with _runner(workspace, job_id):
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            state = _job_state(db, job_id)
+            events = _events(db, job_id)
+            if state != 'pending' and not (state == 'paused_limit' and events[-1].get('collection')):
+                raise ValueError(f'No se puede recopilar desde {state}')
+            checkpoint = _load_checkpoint(db, job_id, events)
+            checkpoint.limits = _updated_limits(checkpoint.limits, limits)
+            row = None
+            if authorized_candidate is not None and public_query is None:
+                row = db.execute('''SELECT * FROM candidate WHERE job_id = ? AND id = ?
+                                    AND provider = ? AND evidence_id IS NULL''',
+                                 (job_id, authorized_candidate, provider.name)).fetchone()
+                if not row:
+                    raise ValueError('Candidato no disponible para este encargo y proveedor')
+                url = provider.resource(row['url'])
+                request = {'authorized_candidate': authorized_candidate, 'url': url}
+            elif public_query and public_query.strip() and len(public_query) <= 200 and authorized_candidate is None:
+                request = {'public_query': public_query}
+            else:
+                raise ValueError('Se requiere una consulta pública o un candidato autorizado')
+            if _collection_paused(db, job_id, checkpoint):
+                checkpoint.save(db, job_id)
+                return
+            checkpoint.usage['tool_calls'] += 1
+            checkpoint.save(db, job_id)
+            _record(db, job_id, collection='authorized', provider=provider.name, **request)
+        start = monotonic()
+        usage = checkpoint.usage
+        fetch = search.Download(int(checkpoint.limits['download_bytes'] - usage['download_bytes']),
+                                start + checkpoint.limits['time_seconds'] - usage['time_seconds'],
+                                lambda: _job_state(db, job_id) == 'cancelled')
+        error: Exception | None = None
+        try:
+            if row is not None:
+                results = [search.Candidate(row['title'], url)]
+                data = fetch(url)
+            else:
+                assert public_query is not None
+                results = provider.search(public_query, fetch)
+                data = None
+            if monotonic() >= fetch.deadline:
+                raise search.LimitReached('time_seconds')
+        except (ValueError, search.LimitReached) as exc:
+            error = exc
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            usage['download_bytes'] += fetch.received
+            usage['time_seconds'] += monotonic() - start
+            checkpoint.save(db, job_id)
+            if _job_state(db, job_id) == 'cancelled':
+                _record(db, job_id, collection='cancelled', received=fetch.received)
+                return
+            if isinstance(error, search.LimitReached):
+                _set_state(db, job_id, 'paused_limit', collection=True, limit=str(error),
+                           reason=f'Límite de recopilación: {error}')
+                return
+            if not error:
+                try:
+                    db.execute('SAVEPOINT collect')
+                    for item in results:
+                        _register(db, workspace, job_id, provider.name, item,
+                                  row['origin'] if row else 'automatic', data)
+                except (ValueError, OSError, sqlite3.Error) as exc:
+                    db.execute('ROLLBACK TO collect')
+                    error = exc
+            _record(db, job_id, collection='failed' if error else 'completed', provider=provider.name,
+                    received=fetch.received, **request)
+            if not _collection_paused(db, job_id, checkpoint) and state == 'paused_limit':
+                _set_state(db, job_id, 'pending')
+        if error:
+            raise error
 
 
 def record_publication(db: sqlite3.Connection, job_id: int, version: int) -> None:
@@ -229,12 +365,12 @@ def _runner(workspace: Path, job_id: int) -> Iterator[None]:
 
 
 def _pause(db: sqlite3.Connection, job_id: int, checkpoint: _Checkpoint,
-           limit: str, *, requested: int = 0) -> bool:
+           limit: str, *, requested: int = 0, **detail: object) -> bool:
     used, maximum = checkpoint.usage[limit], checkpoint.limits[limit]
     hit = used + requested > maximum if requested else used >= maximum
     if hit:
         _set_state(db, job_id, 'paused_limit', limit=limit, used=used, maximum=maximum,
-                   requested=requested, reason=f'Límite de ejecución: {limit}')
+                   requested=requested, reason=f'Límite de ejecución: {limit}', **detail)
     return hit
 
 

@@ -1,0 +1,752 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Retropalma · Control del proyecto MVP</title>
+  <style>
+    :root {
+      --bg: #f4f1e9;
+      --paper: #fffdf7;
+      --ink: #1d2925;
+      --muted: #64716b;
+      --line: #d9d8cf;
+      --green: #245c48;
+      --green-soft: #dce9df;
+      --amber: #b96d24;
+      --amber-soft: #f8e6ca;
+      --red: #a43d39;
+      --red-soft: #f4d9d6;
+      --blue: #315c79;
+      --blue-soft: #dbe8ef;
+      --shadow: 0 12px 34px rgba(29, 41, 37, .08);
+      --radius: 18px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 10% 0%, rgba(185,109,36,.10), transparent 28rem),
+        linear-gradient(180deg, #f8f6ef 0, var(--bg) 28rem);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+
+    button, select, input { font: inherit; }
+    a { color: inherit; }
+
+    .shell { width: min(1440px, calc(100% - 32px)); margin: 0 auto; }
+
+    header {
+      padding: 42px 0 24px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 28px;
+      align-items: end;
+    }
+
+    .eyebrow {
+      color: var(--amber);
+      font-size: .76rem;
+      font-weight: 800;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+
+    h1 { margin: 7px 0 8px; font-size: clamp(2rem, 5vw, 4.4rem); line-height: .98; letter-spacing: -.055em; }
+    .subtitle { max-width: 800px; margin: 0; color: var(--muted); font-size: 1.03rem; }
+
+    .header-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+    .button {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: rgba(255,255,255,.7);
+      color: var(--ink);
+      padding: 9px 14px;
+      cursor: pointer;
+      font-weight: 750;
+    }
+    .button:hover { border-color: var(--green); }
+    .button.primary { background: var(--green); border-color: var(--green); color: white; }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: 1.35fr repeat(3, minmax(145px, .65fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .card {
+      background: rgba(255,253,247,.92);
+      border: 1px solid rgba(217,216,207,.9);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+
+    .progress-card { padding: 22px; }
+    .metric { padding: 19px; min-height: 126px; display: flex; flex-direction: column; justify-content: space-between; }
+    .metric .label { color: var(--muted); font-size: .78rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+    .metric strong { font-size: 2rem; letter-spacing: -.04em; }
+    .metric small { color: var(--muted); }
+
+    .progress-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+    .progress-head strong { font-size: 2.2rem; letter-spacing: -.05em; }
+    .bar { height: 12px; margin: 15px 0 10px; overflow: hidden; border-radius: 999px; background: #e9e7df; }
+    .bar > span { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--green), #4f8c6e); transition: width .25s ease; }
+    .progress-note { color: var(--muted); font-size: .9rem; }
+
+    .control-strip {
+      position: sticky;
+      top: 10px;
+      z-index: 20;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      overflow-x: auto;
+      margin: 0 0 18px;
+      padding: 9px;
+      background: rgba(255,253,247,.88);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(217,216,207,.95);
+      border-radius: 999px;
+      box-shadow: 0 8px 22px rgba(29,41,37,.08);
+    }
+
+    .control-strip a {
+      flex: 0 0 auto;
+      text-decoration: none;
+      padding: 7px 11px;
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: .85rem;
+      font-weight: 800;
+    }
+    .control-strip a:hover { color: var(--green); background: var(--green-soft); }
+
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 18px; align-items: start; }
+    main { min-width: 0; }
+    aside { position: sticky; top: 74px; display: grid; gap: 14px; }
+
+    section { scroll-margin-top: 78px; }
+    .section-title { display: flex; align-items: end; justify-content: space-between; gap: 14px; margin: 31px 2px 13px; }
+    .section-title h2 { margin: 0; font-size: 1.4rem; letter-spacing: -.025em; }
+    .section-title p { margin: 0; color: var(--muted); font-size: .87rem; }
+
+    .priority {
+      padding: 18px 20px;
+      border-left: 5px solid var(--amber);
+      margin-bottom: 14px;
+    }
+    .priority strong { display: block; margin-bottom: 4px; }
+    .priority p { margin: 0; color: var(--muted); }
+
+    .phase-list { display: grid; gap: 13px; }
+    .phase { overflow: hidden; }
+    .phase-head {
+      display: grid;
+      grid-template-columns: 58px minmax(0, 1fr) auto;
+      gap: 14px;
+      align-items: center;
+      padding: 18px;
+      cursor: pointer;
+    }
+    .phase-code {
+      width: 58px;
+      height: 58px;
+      display: grid;
+      place-items: center;
+      border-radius: 16px;
+      color: white;
+      background: var(--green);
+      font-weight: 900;
+      letter-spacing: -.03em;
+    }
+    .phase[data-stage="validation"] .phase-code { background: var(--amber); }
+    .phase[data-stage="product"] .phase-code { background: var(--blue); }
+    .phase h3 { margin: 0 0 3px; font-size: 1.08rem; }
+    .phase-summary { margin: 0; color: var(--muted); font-size: .9rem; }
+    .phase-meta { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+    .phase-progress { min-width: 42px; text-align: right; font-weight: 900; }
+    .toggle { color: var(--muted); font-size: 1.25rem; transition: transform .2s ease; }
+    .phase.open .toggle { transform: rotate(180deg); }
+
+    select {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: white;
+      color: var(--ink);
+      padding: 7px 30px 7px 10px;
+      font-size: .84rem;
+      font-weight: 800;
+    }
+
+    .phase-body { display: none; border-top: 1px solid var(--line); padding: 18px; background: rgba(255,255,255,.35); }
+    .phase.open .phase-body { display: block; }
+    .phase-grid { display: grid; grid-template-columns: minmax(0, 1fr) 245px; gap: 22px; }
+    .task-list { display: grid; gap: 9px; }
+    .task {
+      display: grid;
+      grid-template-columns: 20px minmax(0, 1fr);
+      gap: 10px;
+      align-items: start;
+      padding: 9px 10px;
+      border-radius: 10px;
+    }
+    .task:hover { background: var(--green-soft); }
+    .task input { width: 17px; height: 17px; margin-top: 2px; accent-color: var(--green); }
+    .task span { font-size: .91rem; }
+    .task input:checked + span { color: var(--muted); text-decoration: line-through; }
+
+    .phase-info { display: grid; gap: 12px; align-content: start; }
+    .info-block { padding: 12px; border-radius: 12px; background: #f3f1e9; }
+    .info-block b { display: block; margin-bottom: 4px; color: var(--muted); font-size: .73rem; letter-spacing: .08em; text-transform: uppercase; }
+    .info-block p { margin: 0; font-size: .88rem; }
+    .mini-bar { height: 7px; margin-top: 8px; border-radius: 99px; background: #dfddd4; overflow: hidden; }
+    .mini-bar span { display: block; height: 100%; width: 0; background: var(--green); transition: width .25s ease; }
+
+    .side-card { padding: 17px; }
+    .side-card h3 { margin: 0 0 12px; font-size: .96rem; }
+    .side-card ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: .87rem; }
+    .side-card li + li { margin-top: 8px; }
+    .side-card .critical { color: var(--red); font-weight: 750; }
+
+    .decision-list { display: grid; gap: 8px; }
+    .decision {
+      padding: 10px;
+      border-radius: 11px;
+      background: var(--amber-soft);
+      color: #6c431d;
+      font-size: .84rem;
+    }
+
+    .gates { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    .gate { padding: 16px; }
+    .gate .letter { color: var(--amber); font-size: .8rem; font-weight: 900; letter-spacing: .1em; }
+    .gate h3 { margin: 4px 0 7px; font-size: 1rem; }
+    .gate p { margin: 0; color: var(--muted); font-size: .85rem; }
+
+    .milestones { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; min-width: 680px; }
+    th, td { padding: 13px 15px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-size: .88rem; }
+    th { color: var(--muted); font-size: .73rem; letter-spacing: .08em; text-transform: uppercase; }
+    tr:last-child td { border-bottom: 0; }
+    .badge { display: inline-block; border-radius: 999px; padding: 4px 8px; font-size: .74rem; font-weight: 850; }
+    .badge.pending { background: #e8e6df; color: #62655f; }
+    .badge.current { background: var(--amber-soft); color: #75471c; }
+    .badge.done { background: var(--green-soft); color: var(--green); }
+
+    footer { padding: 34px 0 50px; color: var(--muted); font-size: .82rem; }
+
+    @media (max-width: 1050px) {
+      .layout { grid-template-columns: 1fr; }
+      aside { position: static; grid-template-columns: repeat(2, 1fr); }
+      .summary-grid { grid-template-columns: repeat(3, 1fr); }
+      .progress-card { grid-column: 1 / -1; }
+    }
+
+    @media (max-width: 720px) {
+      .shell { width: min(100% - 20px, 1440px); }
+      header { grid-template-columns: 1fr; padding-top: 28px; }
+      .header-actions { justify-content: flex-start; }
+      .summary-grid, aside, .gates { grid-template-columns: 1fr; }
+      .phase-head { grid-template-columns: 48px minmax(0,1fr); }
+      .phase-code { width: 48px; height: 48px; border-radius: 13px; }
+      .phase-meta { grid-column: 1 / -1; justify-content: space-between; }
+      .phase-grid { grid-template-columns: 1fr; }
+    }
+
+    @media print {
+      body { background: white; }
+      .header-actions, .control-strip { display: none; }
+      .layout { grid-template-columns: 1fr; }
+      aside { position: static; grid-template-columns: repeat(3, 1fr); }
+      .card { box-shadow: none; break-inside: avoid; }
+      .phase-body { display: block !important; }
+      .toggle { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div>
+        <div class="eyebrow">Retropalma · cuadro de mando</div>
+        <h1>Control del proyecto MVP</h1>
+        <p class="subtitle">Seguimiento local del plan definido en <strong>MVP.md</strong>. La prioridad es validar Research con el piloto FMM antes de ampliar infraestructura, Render y web.</p>
+      </div>
+      <div class="header-actions">
+        <button class="button" id="expandAll">Abrir fases</button>
+        <button class="button" id="exportState">Exportar estado</button>
+        <button class="button" id="resetState">Restablecer</button>
+        <button class="button primary" onclick="window.print()">Imprimir / PDF</button>
+      </div>
+    </header>
+
+    <section class="summary-grid" aria-label="Resumen del proyecto">
+      <div class="card progress-card">
+        <div class="progress-head">
+          <div>
+            <div class="eyebrow">Progreso por tareas</div>
+            <strong id="overallProgress">0%</strong>
+          </div>
+          <span class="badge current">Prioridad: fase 0A</span>
+        </div>
+        <div class="bar"><span id="overallBar"></span></div>
+        <div class="progress-note"><span id="completedTasks">0</span> de <span id="totalTasks">0</span> tareas completadas. Estado inicial inferido del documento: implementación no iniciada.</div>
+      </div>
+      <div class="card metric">
+        <span class="label">Fases</span>
+        <strong>10</strong>
+        <small>0A, 0B y fases 1–8</small>
+      </div>
+      <div class="card metric">
+        <span class="label">Puertas tempranas</span>
+        <strong>4</strong>
+        <small>Geometría, imagen, vuelo y reutilización</small>
+      </div>
+      <div class="card metric">
+        <span class="label">Coste obligatorio</span>
+        <strong>0 €</strong>
+        <small>APIs remotas desactivadas por defecto</small>
+      </div>
+    </section>
+
+    <nav class="control-strip" aria-label="Navegación del control">
+      <a href="#ruta">Ruta</a>
+      <a href="#fases">Fases</a>
+      <a href="#puertas">Puertas 0B</a>
+      <a href="#hitos">Hitos</a>
+      <a href="#riesgos">Riesgos</a>
+    </nav>
+
+    <div class="layout">
+      <main>
+        <section id="ruta">
+          <div class="card priority">
+            <strong>Ruta crítica acordada</strong>
+            <p>Research CLI y catálogo mínimo → piloto documental FMM → sustitución de proveedor → snapshot revisado → prueba visual pequeña → consolidación de datos y motor → web local.</p>
+          </div>
+        </section>
+
+        <section id="fases">
+          <div class="section-title">
+            <div>
+              <h2>Fases y entregables</h2>
+              <p>Marca tareas y cambia el estado. Los datos se guardan en este navegador.</p>
+            </div>
+          </div>
+
+          <div class="phase-list" id="phaseList">
+            <article class="card phase open" data-id="0A" data-stage="validation">
+              <div class="phase-head">
+                <div class="phase-code">0A</div>
+                <div><h3>Prototipo y validación del agente Research</h3><p class="phase-summary">Primera prioridad. Demostrar investigación útil, trazable y agnóstica de proveedor.</p></div>
+                <div class="phase-meta"><select class="status" aria-label="Estado fase 0A"><option>Pendiente</option><option>En curso</option><option>Bloqueada</option><option>Completada</option></select><span class="phase-progress">0%</span><span class="toggle">⌄</span></div>
+              </div>
+              <div class="phase-body"><div class="phase-grid">
+                <div class="task-list">
+                  <label class="task"><input type="checkbox"><span>Crear repositorio mínimo, CLI y almacenamiento local de catálogo, evidencias, trabajos y propuestas.</span></label>
+                  <label class="task"><input type="checkbox"><span>Definir el encargo estructurado, estados, huecos, manifiestos e importador manual.</span></label>
+                  <label class="task"><input type="checkbox"><span>Implementar contrato neutral ModelProvider, capacidades y adaptador simulado.</span></label>
+                  <label class="task"><input type="checkbox"><span>Implementar orquestador, herramientas validadas, límites, presupuesto y checkpoints.</span></label>
+                  <label class="task"><input type="checkbox"><span>Añadir búsqueda/consulta, descarga autorizada, clasificación, informe y GIS inicial.</span></label>
+                  <label class="task"><input type="checkbox"><span>Ejecutar piloto FMM 1970–1980, buffer 300 m y contraste 1965–1985.</span></label>
+                  <label class="task"><input type="checkbox"><span>Revisar muestra, comparar con investigación manual y medir calidad, tiempo y coste.</span></label>
+                  <label class="task"><input type="checkbox"><span>Cambiar de proveedor y continuar desde el mismo catálogo/checkpoint.</span></label>
+                  <label class="task"><input type="checkbox"><span>Consolidar catálogo reutilizable y primer snapshot provisional revisado.</span></label>
+                </div>
+                <div class="phase-info">
+                  <div class="info-block"><b>Entregable</b><p>Prototipo Research, piloto FMM, catálogo, informe, adaptadores y snapshot provisional.</p></div>
+                  <div class="info-block"><b>Criterio de salida</b><p>CLI usable, resultados verificables, reanudación, separación evidencia/estimación y cambio de adaptador demostrado.</p></div>
+                  <div class="info-block"><b>Dependencia</b><p>Ninguna. Es el inicio del proyecto.</p></div>
+                  <div class="mini-bar"><span></span></div>
+                </div>
+              </div></div>
+            </article>
+
+            <article class="card phase" data-id="0B" data-stage="validation">
+              <div class="phase-head">
+                <div class="phase-code">0B</div>
+                <div><h3>Viabilidad del render y prueba audiovisual</h3><p class="phase-summary">Validar pronto calidad, rendimiento y reutilización con una escena pequeña.</p></div>
+                <div class="phase-meta"><select class="status" aria-label="Estado fase 0B"><option>Pendiente</option><option>En curso</option><option>Bloqueada</option><option>Completada</option></select><span class="phase-progress">0%</span><span class="toggle">⌄</span></div>
+              </div>
+              <div class="phase-body"><div class="phase-grid">
+                <div class="task-list">
+                  <label class="task"><input type="checkbox"><span>Confirmar disco, herramientas ARM64, Blender Metal y benchmark simple 720p/1080p.</span></label>
+                  <label class="task"><input type="checkbox"><span>Elegir zona y fecha provisional según cobertura, derechos y viabilidad en M1.</span></label>
+                  <label class="task"><input type="checkbox"><span>Obtener muestra autorizada de ortofoto/plano, MDT y geometría.</span></label>
+                  <label class="task"><input type="checkbox"><span>Preparar catálogo y snapshot mínimo manual o semiautomático.</span></label>
+                  <label class="task"><input type="checkbox"><span>Puerta A: construir geometría real de unas pocas manzanas.</span></label>
+                  <label class="task"><input type="checkbox"><span>Puerta B: producir un fotograma final y comparar EEVEE con Cycles/Metal.</span></label>
+                  <label class="task"><input type="checkbox"><span>Puerta C: producir vuelo de 10–20 s a 1080p y medir coste por frame.</span></label>
+                  <label class="task"><input type="checkbox"><span>Puerta D: repetir con otra zona o fecha sin modificar la lógica.</span></label>
+                </div>
+                <div class="phase-info">
+                  <div class="info-block"><b>Entregable</b><p>Escena pequeña, imagen, vuelo corto, benchmarks, licencias, incertidumbres y segundo caso.</p></div>
+                  <div class="info-block"><b>Criterio de salida</b><p>Calidad visual y continuidad aceptables, render reanudable y reutilización probada.</p></div>
+                  <div class="info-block"><b>Dependencia</b><p>Resultado útil de 0A o elección alternativa documentada.</p></div>
+                  <div class="mini-bar"><span></span></div>
+                </div>
+              </div></div>
+            </article>
+
+            <article class="card phase" data-id="1">
+              <div class="phase-head">
+                <div class="phase-code">1</div>
+                <div><h3>Adquisición, catalogación y preprocesamiento</h3><p class="phase-summary">Industrializar fuentes, metadatos, georreferenciación y comparación temporal.</p></div>
+                <div class="phase-meta"><select class="status"><option>Pendiente</option><option>En curso</option><option>Bloqueada</option><option>Completada</option></select><span class="phase-progress">0%</span><span class="toggle">⌄</span></div>
+              </div>
+              <div class="phase-body"><div class="phase-grid">
+                <div class="task-list">
+                  <label class="task"><input type="checkbox"><span>Consolidar adaptadores OpenAI, Anthropic, Google y local con pruebas de contrato.</span></label>
+                  <label class="task"><input type="checkbox"><span>Crear conectores autorizados para IGN/PNOA, IDEIB, Ayuntamiento y Catastro.</span></label>
+                  <label class="task"><input type="checkbox"><span>Preservar originales, metadatos, derechos, hashes, fechas y resolución.</span></label>
+                  <label class="task"><input type="checkbox"><span>Reproyectar, recortar y georreferenciar con error residual registrado.</span></label>
+                  <label class="task"><input type="checkbox"><span>Vectorizar huellas, solares y calles con validación humana.</span></label>
+                </div>
+                <div class="phase-info">
+                  <div class="info-block"><b>Entregable</b><p>Datos georreferenciados inspeccionables, catálogo y validación de calidad.</p></div>
+                  <div class="info-block"><b>Dependencia</b><p>Aprendizajes y contratos validados en 0A/0B.</p></div>
+                  <div class="mini-bar"><span></span></div>
+                </div>
+              </div></div>
+            </article>
+
+            <article class="card phase" data-id="2">
+              <div class="phase-head">
+                <div class="phase-code">2</div>
+                <div><h3>Base geoespacial y temporal</h3><p class="phase-summary">Versionar entidades, evidencias, intervalos y snapshots inmutables.</p></div>
+                <div class="phase-meta"><select class="status"><option>Pendiente</option><option>En curso</option><option>Bloqueada</option><option>Completada</option></select><span class="phase-progress">0%</span><span class="toggle">⌄</span></div>
+              </div>
+              <div class="phase-body"><div class="phase-grid">
+                <div class="task-list">
+                  <label class="task"><input type="checkbox"><span>Definir esquema, migraciones y consultas espaciales.</span></label>
+                  <label class="task"><input type="checkbox"><span>Modelar versiones temporales y evidencia por atributo.</span></label>
+                  <label class="task"><input type="checkbox"><span>Resolver observaciones, intervalos, estados de existencia y cobertura.</span></label>
+                  <label class="task"><input type="checkbox"><span>Publicar snapshots aceptados e inmutables para Render.</span></label>
+                  <label class="task"><input type="checkbox"><span>Exponer API/CLI elemental con validación y reproducibilidad.</span></label>
+                </div>
+                <div class="phase-info">
+                  <div class="info-block"><b>Entregable</b><p>Consulta por fecha/zona con datos, incertidumbre y huecos.</p></div>
+                  <div class="info-block"><b>Dependencia</b><p>Catálogo y datos normalizados de fase 1.</p></div>
+                  <div class="mini-bar"><span></span></div>
+                </div>
+              </div></div>
+            </article>
+
+            <article class="card phase" data-id="3">
+              <div class="phase-head">
+                <div class="phase-code">3</div>
+                <div><h3>Terreno tridimensional</h3><p class="phase-summary">Construir terreno, costa, rasantes, agua y transformación local.</p></div>
+                <div class="phase-meta"><select class="status"><option>Pendiente</option><option>En curso</option><option>Bloqueada</option><option>Completada</option></select><span class="phase-progress">0%</span><span class="toggle">⌄</span></div>
+              </div>
+              <div class="phase-body"><div class="phase-grid">
+                <div class="task-list">
+                  <label class="task"><input type="checkbox"><span>Seleccionar MDT/elevaciones compatibles y registrar procedencia.</span></label>
+                  <label class="task"><input type="checkbox"><span>Resolver costa y rasantes históricas relevantes.</span></label>
+                  <label class="task"><input type="checkbox"><span>Generar malla en coordenadas locales georreferenciadas.</span></label>
+                  <label class="task"><input type="checkbox"><span>Añadir agua y textura de terreno.</span></label>
+                </div>
+                <div class="phase-info">
+                  <div class="info-block"><b>Entregable</b><p>Terreno 3D reconocible, situado y reutilizable.</p></div>
+                  <div class="info-block"><b>Dependencia</b><p>Snapshot y convenciones CRS de fase 2.</p></div>
+                  <div class="mini-bar"><span></span></div>
+                </div>
+              </div></div>
+            </article>
+
+            <article class="card phase" data-id="4">
+              <div class="phase-head">
+                <div class="phase-code">4</div>
+                <div><h3>Reconstrucción arquitectónica</h3><p class="phase-summary">Volúmenes, cubiertas, alturas, LOD y edificios singulares.</p></div>
+                <div class="phase-meta"><select class="status"><option>Pendiente</option><option>En curso</option><option>Bloqueada</option><option>Completada</option></select><span class="phase-progress">0%</span><span class="toggle">⌄</span></div>
+              </div>
+              <div class="phase-body"><div class="phase-grid">
+                <div class="task-list">
+                  <label class="task"><input type="checkbox"><span>Generar huellas extruidas y cubiertas con niveles de detalle.</span></label>
+                  <label class="task"><input type="checkbox"><span>Estimar alturas mediante evidencia y tipologías trazables.</span></label>
+                  <label class="task"><input type="checkbox"><span>Comparar geometría actual e histórica.</span></label>
+                  <label class="task"><input type="checkbox"><span>Modelar elementos protagonistas con mayor detalle.</span></label>
+                  <label class="task"><input type="checkbox"><span>Evaluar fotogrametría opcional compatible con ARM64.</span></label>
+                </div>
+                <div class="phase-info">
+                  <div class="info-block"><b>Entregable</b><p>Maqueta histórica consistente y etiquetada por fiabilidad.</p></div>
+                  <div class="info-block"><b>Dependencia</b><p>Terreno y geometrías históricas validadas.</p></div>
+                  <div class="mini-bar"><span></span></div>
+                </div>
+              </div></div>
+            </article>
+
+            <article class="card phase" data-id="5">
+              <div class="phase-head">
+                <div class="phase-code">5</div>
+                <div><h3>Apariencia visual histórica</h3><p class="phase-summary">Materiales PBR, tipologías, entorno e iluminación con trazabilidad.</p></div>
+                <div class="phase-meta"><select class="status"><option>Pendiente</option><option>En curso</option><option>Bloqueada</option><option>Completada</option></select><span class="phase-progress">0%</span><span class="toggle">⌄</span></div>
+              </div>
+              <div class="phase-body"><div class="phase-grid">
+                <div class="task-list">
+                  <label class="task"><input type="checkbox"><span>Catalogar materiales y texturas por lugar y periodo.</span></label>
+                  <label class="task"><input type="checkbox"><span>Procesar referencias autorizadas de archivos y FAM.</span></label>
+                  <label class="task"><input type="checkbox"><span>Crear biblioteca procedural incremental de tipologías.</span></label>
+                  <label class="task"><input type="checkbox"><span>Añadir vegetación, agua, iluminación y elementos de época.</span></label>
+                  <label class="task"><input type="checkbox"><span>Registrar cualquier interpretación o ayuda de IA.</span></label>
+                </div>
+                <div class="phase-info">
+                  <div class="info-block"><b>Entregable</b><p>Escena fotorrealista validada con evidencias disponibles.</p></div>
+                  <div class="info-block"><b>Dependencia</b><p>Maqueta arquitectónica de fase 4.</p></div>
+                  <div class="mini-bar"><span></span></div>
+                </div>
+              </div></div>
+            </article>
+
+            <article class="card phase" data-id="6">
+              <div class="phase-head">
+                <div class="phase-code">6</div>
+                <div><h3>Constructor de escenas reutilizable</h3><p class="phase-summary">Unir Research y Render en un flujo parametrizable y reproducible.</p></div>
+                <div class="phase-meta"><select class="status"><option>Pendiente</option><option>En curso</option><option>Bloqueada</option><option>Completada</option></select><span class="phase-progress">0%</span><span class="toggle">⌄</span></div>
+              </div>
+              <div class="phase-body"><div class="phase-grid">
+                <div class="task-list">
+                  <label class="task"><input type="checkbox"><span>Integrar snapshot Research con constructor Render.</span></label>
+                  <label class="task"><input type="checkbox"><span>Implementar LOD, visibilidad, caché por sector/fecha y manifiestos.</span></label>
+                  <label class="task"><input type="checkbox"><span>Previsualizar y controlar cobertura/aceptación de estimaciones.</span></label>
+                  <label class="task"><input type="checkbox"><span>Generar una segunda fecha o área sin reescribir el motor.</span></label>
+                </div>
+                <div class="phase-info">
+                  <div class="info-block"><b>Entregable</b><p>Escenarios distintos desde la misma API/CLI y configuraciones.</p></div>
+                  <div class="info-block"><b>Dependencia</b><p>Fases 2–5 y contrato snapshot estable.</p></div>
+                  <div class="mini-bar"><span></span></div>
+                </div>
+              </div></div>
+            </article>
+
+            <article class="card phase" data-id="7">
+              <div class="phase-head">
+                <div class="phase-code">7</div>
+                <div><h3>Vuelo y producción audiovisual</h3><p class="phase-summary">Cámara, render por lotes, reanudación, FFmpeg y procedencia.</p></div>
+                <div class="phase-meta"><select class="status"><option>Pendiente</option><option>En curso</option><option>Bloqueada</option><option>Completada</option></select><span class="phase-progress">0%</span><span class="toggle">⌄</span></div>
+              </div>
+              <div class="phase-body"><div class="phase-grid">
+                <div class="task-list">
+                  <label class="task"><input type="checkbox"><span>Configurar trayectoria, altura, focal, velocidad e iluminación.</span></label>
+                  <label class="task"><input type="checkbox"><span>Renderizar frames con pruebas EEVEE y Cycles/Metal.</span></label>
+                  <label class="task"><input type="checkbox"><span>Implementar pausa, reanudación y control de errores.</span></label>
+                  <label class="task"><input type="checkbox"><span>Codificar con FFmpeg y exportar vídeo y manifiesto.</span></label>
+                </div>
+                <div class="phase-info">
+                  <div class="info-block"><b>Entregable</b><p>Primer vuelo fotorrealista con escena y configuración reutilizables.</p></div>
+                  <div class="info-block"><b>Dependencia</b><p>Constructor de escenas de fase 6.</p></div>
+                  <div class="mini-bar"><span></span></div>
+                </div>
+              </div></div>
+            </article>
+
+            <article class="card phase" data-id="8" data-stage="product">
+              <div class="phase-head">
+                <div class="phase-code">8</div>
+                <div><h3>Herramientas de usuario</h3><p class="phase-summary">Web local integrada para investigar, validar, configurar y renderizar.</p></div>
+                <div class="phase-meta"><select class="status"><option>Pendiente</option><option>En curso</option><option>Bloqueada</option><option>Completada</option></select><span class="phase-progress">0%</span><span class="toggle">⌄</span></div>
+              </div>
+              <div class="phase-body"><div class="phase-grid">
+                <div class="task-list">
+                  <label class="task"><input type="checkbox"><span>Construir área Research con encargo, agente, fuentes y presupuesto.</span></label>
+                  <label class="task"><input type="checkbox"><span>Integrar mapa, comparación temporal, cobertura y edición.</span></label>
+                  <label class="task"><input type="checkbox"><span>Construir área Render con snapshot, cámara y previsualización.</span></label>
+                  <label class="task"><input type="checkbox"><span>Mostrar trabajos, errores, cancelación, reanudación y resultados.</span></label>
+                  <label class="task"><input type="checkbox"><span>Exportar vídeo y manifiesto desde la interfaz.</span></label>
+                </div>
+                <div class="phase-info">
+                  <div class="info-block"><b>Entregable</b><p>Web local integrada del MVP aéreo.</p></div>
+                  <div class="info-block"><b>Dependencia</b><p>Flujos Research y Render ya validados. No debe bloquear 0A/0B.</p></div>
+                  <div class="mini-bar"><span></span></div>
+                </div>
+              </div></div>
+            </article>
+          </div>
+        </section>
+
+        <section id="puertas">
+          <div class="section-title"><div><h2>Puertas de validación de fase 0B</h2><p>No escalar antes de obtener evidencia en cada puerta.</p></div></div>
+          <div class="gates">
+            <article class="card gate"><span class="letter">PUERTA A</span><h3>Geometría</h3><p>¿La zona es reconocible y coherente con las evidencias?</p></article>
+            <article class="card gate"><span class="letter">PUERTA B</span><h3>Imagen</h3><p>¿Materiales, cubiertas, luz y vegetación alcanzan el nivel esperado?</p></article>
+            <article class="card gate"><span class="letter">PUERTA C</span><h3>Vuelo</h3><p>¿Hay continuidad, calidad y rendimiento asumible en el M1?</p></article>
+            <article class="card gate"><span class="letter">PUERTA D</span><h3>Reutilización</h3><p>¿Puede cambiar zona o fecha sin modificar la lógica?</p></article>
+          </div>
+        </section>
+
+        <section id="hitos">
+          <div class="section-title"><div><h2>Hitos de producto</h2><p>Secuencia resumida del plan maestro.</p></div></div>
+          <div class="card milestones">
+            <table>
+              <thead><tr><th>Hito</th><th>Resultado verificable</th><th>Fases</th><th>Estado inicial</th></tr></thead>
+              <tbody>
+                <tr><td>PoC Research</td><td>Agente, piloto FMM, catálogo e intercambiabilidad inicial.</td><td>0A</td><td><span class="badge current">Siguiente</span></td></tr>
+                <tr><td>PoC visual</td><td>Snapshot, geometría, fotograma, vuelo corto y segundo caso.</td><td>0B</td><td><span class="badge pending">Pendiente</span></td></tr>
+                <tr><td>MVP 1</td><td>Research consolidado, carga manual, análisis temporal y cobertura.</td><td>1–2</td><td><span class="badge pending">Pendiente</span></td></tr>
+                <tr><td>MVP 2</td><td>Motor parametrizable con terreno, edificios y tipologías.</td><td>3–6</td><td><span class="badge pending">Pendiente</span></td></tr>
+                <tr><td>MVP 3</td><td>Render cinematográfico reproducible y reanudable.</td><td>7</td><td><span class="badge pending">Pendiente</span></td></tr>
+                <tr><td>MVP 4</td><td>Web local integrada de Research y Render.</td><td>8</td><td><span class="badge pending">Pendiente</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+
+      <aside>
+        <section class="card side-card">
+          <h3>Decisiones abiertas</h3>
+          <div class="decision-list">
+            <div class="decision">Año y zona del primer vuelo.</div>
+            <div class="decision">Primer modelo/proveedor operativo para 0A.</div>
+            <div class="decision">Escala, resolución, duración y altitud tras benchmarks.</div>
+            <div class="decision">Cobertura documental suficiente del caso FMM para Render.</div>
+            <div class="decision">Cuándo consolidar PostGIS y la web.</div>
+          </div>
+        </section>
+
+        <section class="card side-card" id="riesgos">
+          <h3>Riesgos críticos</h3>
+          <ul>
+            <li><span class="critical">Calidad visual no demostrada:</span> resolver en 0B antes de industrializar.</li>
+            <li><span class="critical">Fuentes insuficientes:</span> registrar huecos y cambiar fecha/zona si procede.</li>
+            <li><span class="critical">Alucinaciones del agente:</span> ninguna propuesta pasa a snapshot sin evidencia y revisión.</li>
+            <li><span class="critical">Límites del M1:</span> sectores, LOD, caché y benchmarks reales.</li>
+            <li><span class="critical">Derechos:</span> no publicar assets con licencia desconocida.</li>
+            <li><span class="critical">Acoplamiento a IA:</span> contrato propio y continuidad entre proveedores.</li>
+          </ul>
+        </section>
+
+        <section class="card side-card">
+          <h3>Restricciones de diseño</h3>
+          <ul>
+            <li>Sin servicios de pago obligatorios.</li>
+            <li>Apple Silicon ARM64 y macOS.</li>
+            <li>Sin CUDA como requisito.</li>
+            <li>Research y Render separados por snapshot versionado.</li>
+            <li>CLI/API antes que UI definitiva.</li>
+            <li>Escena persistente, no vídeo inventado frame a frame.</li>
+          </ul>
+        </section>
+      </aside>
+    </div>
+
+    <footer>
+      Generado a partir de MVP.md, revisión v0.4 del 20 de diciembre de 2026. Este archivo es un control operativo local y no sustituye el documento maestro.
+    </footer>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'retropalma-mvp-control-v1';
+    const phases = [...document.querySelectorAll('.phase')];
+    const allChecks = () => [...document.querySelectorAll('.task input[type="checkbox"]')];
+
+    function phaseData(phase) {
+      const checks = [...phase.querySelectorAll('.task input')];
+      const done = checks.filter(check => check.checked).length;
+      const progress = checks.length ? Math.round(done / checks.length * 100) : 0;
+      return { checks, done, progress };
+    }
+
+    function updateProgress() {
+      let completed = 0;
+      phases.forEach(phase => {
+        const data = phaseData(phase);
+        completed += data.done;
+        phase.querySelector('.phase-progress').textContent = data.progress + '%';
+        phase.querySelector('.mini-bar span').style.width = data.progress + '%';
+        const status = phase.querySelector('.status');
+        if (data.progress === 100 && status.value !== 'Completada') status.value = 'Completada';
+        if (data.progress > 0 && data.progress < 100 && status.value === 'Pendiente') status.value = 'En curso';
+      });
+      const total = allChecks().length;
+      const progress = total ? Math.round(completed / total * 100) : 0;
+      document.getElementById('overallProgress').textContent = progress + '%';
+      document.getElementById('overallBar').style.width = progress + '%';
+      document.getElementById('completedTasks').textContent = completed;
+      document.getElementById('totalTasks').textContent = total;
+    }
+
+    function saveState() {
+      const state = {};
+      phases.forEach(phase => {
+        state[phase.dataset.id] = {
+          status: phase.querySelector('.status').value,
+          open: phase.classList.contains('open'),
+          tasks: phaseData(phase).checks.map(check => check.checked)
+        };
+      });
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function loadState() {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return updateProgress();
+      try {
+        const state = JSON.parse(raw);
+        phases.forEach(phase => {
+          const saved = state[phase.dataset.id];
+          if (!saved) return;
+          phase.querySelector('.status').value = saved.status || 'Pendiente';
+          phase.classList.toggle('open', Boolean(saved.open));
+          phaseData(phase).checks.forEach((check, index) => check.checked = Boolean(saved.tasks?.[index]));
+        });
+      } catch (error) {
+        console.warn('No se pudo cargar el estado guardado.', error);
+      }
+      updateProgress();
+    }
+
+    phases.forEach(phase => {
+      phase.querySelector('.phase-head').addEventListener('click', event => {
+        if (event.target.closest('select')) return;
+        phase.classList.toggle('open');
+        saveState();
+      });
+      phase.querySelectorAll('input, select').forEach(control => {
+        control.addEventListener('change', () => { updateProgress(); saveState(); });
+      });
+    });
+
+    document.getElementById('expandAll').addEventListener('click', event => {
+      const shouldOpen = phases.some(phase => !phase.classList.contains('open'));
+      phases.forEach(phase => phase.classList.toggle('open', shouldOpen));
+      event.currentTarget.textContent = shouldOpen ? 'Cerrar fases' : 'Abrir fases';
+      saveState();
+    });
+
+    document.getElementById('resetState').addEventListener('click', () => {
+      if (!confirm('¿Restablecer todos los estados y tareas?')) return;
+      localStorage.removeItem(STORAGE_KEY);
+      phases.forEach((phase, index) => {
+        phase.querySelector('.status').value = 'Pendiente';
+        phase.classList.toggle('open', index === 0);
+        phaseData(phase).checks.forEach(check => check.checked = false);
+      });
+      updateProgress();
+    });
+
+    document.getElementById('exportState').addEventListener('click', () => {
+      saveState();
+      const payload = {
+        project: 'Retropalma MVP',
+        exportedAt: new Date().toISOString(),
+        source: 'MVP.md',
+        state: JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}')
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'retropalma-estado.json';
+      link.click();
+      URL.revokeObjectURL(url);
+    });
+
+    loadState();
+  </script>
+</body>
+</html>

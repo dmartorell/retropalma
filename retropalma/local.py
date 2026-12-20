@@ -1,0 +1,82 @@
+"""Optional, offline inference for the synthetic fixture only."""
+import hashlib
+from importlib import import_module
+import json
+from pathlib import Path
+from typing import Any
+
+from .fixture import DOCUMENTS, PARCEL
+from .model import Step, ToolCall
+from .structured import Payload, predict
+
+
+def _object(**properties: Any) -> dict[str, Any]:
+    return {'type': 'object', 'properties': properties, 'required': list(properties),
+            'additionalProperties': False}
+
+
+def _task(history: tuple[Step, ...]) -> tuple[str, dict[str, Any]]:
+    if any('error' in step.result for step in history):
+        raise ValueError
+    if not history:
+        return 'Importa el fixture.', _object(tool={'const': 'import_fixture'}, arguments=_object())
+    if len(history) == 1:
+        return 'Consulta las evidencias.', _object(tool={'const': 'list_evidence'}, arguments=_object())
+    if len(history) >= 4:
+        return 'Finaliza la investigación.', _object(done={'const': True})
+    rows = history[1].result['evidence']
+    if not isinstance(rows, list):
+        raise ValueError
+    cleared = {row['id'] for row in rows if row['rights'] == 'cleared'}
+    parcel = len(history) - 1
+    sources = {doc.id: doc.original for doc in DOCUMENTS
+               if doc.id in cleared and doc.original and (parcel == 1 or doc.coverage != PARCEL)}
+    if not sources:
+        raise ValueError
+    prompt = (f'Propón una observación breve en español sobre la parcela {parcel}. '
+              'Justifica con fuentes. No confundas ilegibilidad con ausencia. '
+              f'Fuentes sintéticas: {json.dumps(sources, ensure_ascii=False)}')
+    arguments = _object(claim={'type': 'string'}, justification={'type': 'string'},
+                        evidence={'type': 'array', 'items': {'enum': list(sources)},
+                                  'minItems': 1, 'maxItems': 1})
+    return prompt, _object(tool={'const': 'propose'}, arguments=arguments)
+
+
+class LocalModel:
+    provider = 'local'
+    capabilities = ('text', 'structured_output', 'tool_calls')
+    model = 'Qwen2.5-0.5B-Instruct-Q4_K_M'
+    digest = '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.engine: Any = None
+        self.tokens: dict[str, int] = {}
+
+    def next_call(self, history: tuple[Step, ...]) -> ToolCall | None:
+        self.tokens = {}
+        try:
+            prompt, schema = _task(history)
+            if self.engine is None:
+                with self.path.open('rb') as file:
+                    checksum = hashlib.sha256()
+                    for chunk in iter(lambda: file.read(1024 * 1024), b''):
+                        checksum.update(chunk)
+                    if checksum.hexdigest() != self.digest:
+                        raise ValueError
+                self.engine = import_module('llama_cpp').Llama(
+                    model_path=str(self.path), n_ctx=2048, verbose=False, chat_format='chatml')
+            return predict('local', prompt, schema, self._generate)
+        except Exception:
+            raise ValueError('Error de inferencia local. Comprueba el GGUF y llama-cpp-python.') from None
+
+    def _generate(self, request: Payload) -> Payload:
+        schema = json.dumps(request['response_format']['json_schema']['schema'])
+        grammar = import_module('llama_cpp').LlamaGrammar.from_json_schema(schema, verbose=False)
+        response: Payload = self.engine.create_chat_completion(
+            messages=[{'role': 'system', 'content': 'Responde solo con JSON según ' + schema},
+                      *request['messages']],
+            grammar=grammar, temperature=0, max_tokens=256)
+        usage = response['usage']
+        self.tokens = {key: int(usage[key]) for key in ('prompt_tokens', 'completion_tokens')}
+        return response

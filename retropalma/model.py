@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Callable, Protocol
+from typing import Callable, Protocol, runtime_checkable
 
 from .fixture import PROPOSALS
 
@@ -18,6 +18,14 @@ class Step:
 
 class ModelProvider(Protocol):
     def next_call(self, history: tuple[Step, ...]) -> ToolCall | None: ...
+
+
+@runtime_checkable
+class MeteredModel(ModelProvider, Protocol):
+    provider: str
+    model: str
+    capabilities: tuple[str, ...]
+    tokens: dict[str, int]
 
 
 @dataclass(frozen=True)

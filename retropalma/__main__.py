@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 
 from . import catalog, jobs, reviews, search, snapshots
+from .local import LocalModel
 from .model import SimulatedModel
 
 
@@ -32,10 +33,14 @@ def run(args: argparse.Namespace) -> object:
             elif args.action == 'acquire':
                 jobs.collect(db, workspace, job_id, search.Commons(), authorized_candidate=args.candidate,
                              limits=limits)
-            elif args.action == 'run':
-                jobs.run(db, workspace, job_id, SimulatedModel())
-            elif args.action == 'resume':
-                jobs.resume(db, workspace, job_id, SimulatedModel(), limits=limits)
+            elif args.action in ('run', 'resume'):
+                if (args.model == 'local') != (args.gguf is not None):
+                    raise ValueError('Usa --gguf únicamente junto con --model local')
+                model = LocalModel(args.gguf) if args.model == 'local' else SimulatedModel()
+                if args.action == 'run':
+                    jobs.run(db, workspace, job_id, model)
+                else:
+                    jobs.resume(db, workspace, job_id, model, limits=limits)
             elif args.action == 'authorize-transfer':
                 jobs.authorize_transfer(db, job_id, args.evidence)
             elif args.action == 'cancel':
@@ -72,7 +77,10 @@ def main() -> None:
     create = job.add_parser('create')
     create.add_argument('--fixture', action='store_true', required=True)
     resume = job.add_parser('resume')
-    resume.add_argument('id', type=int)
+    for execution in (job.add_parser('run'), resume):
+        execution.add_argument('id', type=int)
+        execution.add_argument('--model', choices=('simulated', 'local'), default='simulated')
+        execution.add_argument('--gguf', type=Path)
     manual = job.add_parser('import')
     manual.add_argument('id', type=int)
     source = manual.add_mutually_exclusive_group(required=True)
@@ -94,7 +102,7 @@ def main() -> None:
     authorize = job.add_parser('authorize-transfer')
     authorize.add_argument('id', type=int)
     authorize.add_argument('evidence')
-    for action in ('run', 'status', 'cancel'):
+    for action in ('status', 'cancel'):
         job.add_parser(action).add_argument('id', type=int)
     proposal = commands.add_parser('proposal').add_subparsers(dest='action', required=True)
     review = proposal.add_parser('review')

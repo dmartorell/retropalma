@@ -27,6 +27,40 @@ python3 -m retropalma research --workspace data/agent job status 1
 
 El encargo cubre las parcelas 1 y 2 del sector sintético A entre 1974 y 1978. El backend importa las evidencias, consulta el catálogo y registra dos propuestas pendientes. `status` muestra sus justificaciones, referencias y el historial de transiciones, llamadas y resultados. `waiting_for_review` indica que falta revisión humana. Si el workspace es anterior a los encargos, repite `init` para añadir las tablas sin borrar datos.
 
+### Modelo local opcional e intercambio de adaptador (#8)
+
+Puerta técnica de 0A. Se elige [Qwen2.5-0.5B-Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) con llama.cpp. La comparación remota es de contratos simulados, no de rendimiento ni de disponibilidad de cuotas gratuitas.
+
+| Opción | Herramientas y salida estructurada | Coste y credenciales | Privacidad y ejecución |
+| --- | --- | --- | --- |
+| OpenAI | Llamadas de función, JSON Schema | Sin clave API configurada, coste por uso | Remota, requiere autorización por Evidencia |
+| Anthropic | Tool use, JSON Schema | Sin clave API configurada, no se presupone cuota de API por tener CLI | Remota, misma restricción |
+| Google Gemini | Function calling, JSON Schema | Sin clave API configurada, cuota gratuita no verificada | Remota, misma restricción |
+| Qwen local | Gramática JSON por paso, no herramientas nativas | Sin clave, 0 € de API, descarga inicial de 491 MB | Sin transferencias, 6,46 s de ejecución en un Apple M1 |
+
+Instalación probada en macOS ARM64 con Python 3.13 y `uv`. Los pesos y el entorno quedan fuera del repositorio. El adaptador verifica el SHA-256 del GGUF antes de cargarlo. Solo la instalación y la descarga necesitan red.
+
+```sh
+D=$(mktemp -d)
+uv venv "$D/venv" --python 3.13
+uv pip install --python "$D/venv/bin/python" --only-binary llama-cpp-python \
+  --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/metal llama-cpp-python==0.3.38
+export RETROPALMA_GGUF="$D/model.gguf"
+curl -fsSL https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o "$RETROPALMA_GGUF"
+rp() { "$D/venv/bin/python" -m retropalma research --workspace "$D/ws" "$@"; }
+rp init
+rp job create --fixture
+rp job run 1 --model local --gguf "$RETROPALMA_GGUF"
+rp job create --fixture --model-calls 3
+rp job run 2 --model local --gguf "$RETROPALMA_GGUF"
+rp job resume 2 --model simulated --model-calls 5
+"$D/venv/bin/python" -m unittest discover -s tests -v
+```
+
+`LocalModel.next_call` usa el historial confirmado y solo textos sintéticos autorizados del fixture. La secuencia está acotada: importar, listar, proponer por parcela y terminar. Qwen genera las llamadas y el texto, no decide permisos ni ejecuta efectos. `job status` registra capacidades, tokens, coste y errores sin volcar prompts. En la ejecución real hubo cinco llamadas, cuatro herramientas y dos Propuestas pendientes (`waiting_for_review`). La segunda confundió qué parcela era ilegible. El resultado valida el flujo técnico, no la interpretación histórica.
+
+El segundo encargo se pausa tras la primera Propuesta. `resume` conserva su ID y el catálogo sin migración. Para seguir con Qwen en lugar del simulado, vuelve a indicar `--model local --gguf "$RETROPALMA_GGUF"`. Sin `--model` se usa el simulado. `RETROPALMA_GGUF` activa las pruebas reales opcionales, no la inferencia por defecto.
+
 ### Búsqueda y adquisición opcionales (#7)
 
 Puerta técnica de 0A: se elige [Wikimedia Commons, API Allimages](https://www.mediawiki.org/wiki/API:Allimages). No requiere clave, dependencias ni pago. La consulta real por prefijo `Palma de Mallorca` devolvió cinco candidatos. La búsqueda de texto completo respondió dos veces con `cirrussearch-too-busy-error`. El adaptador consulta solo los cinco primeros nombres que empiezan por el prefijo, sin paginación ni filtro histórico o geográfico. Un resultado vacío no demuestra ausencia de documentación. No se validan las licencias automáticamente.
@@ -61,7 +95,7 @@ python3 -m retropalma research --workspace data/demo job create --fixture
 python3 -m retropalma research --workspace data/demo job authorize-transfer 1 acta
 ```
 
-Sustituye `1` por el identificador del encargo. Solo el operador puede autorizar un original `cleared` para un encargo `pending`, `paused_limit` o `failed`. La autorización se vincula al SHA-256 y no realiza ningún envío. El backend comprueba los derechos y el hash antes de cada llamada remota. `job status` muestra proveedor, modelo, Evidencia y resultado (`denied`, `authorized`, `sent` o `failed`). Los adaptadores remotos reciben solo el original autorizado, su identificador y los nombres de herramientas registradas, no el historial completo. La CLI sigue usando el modelo local simulado. Las pruebas de transferencia usan un proveedor simulado sin red.
+Sustituye `1` por el identificador del encargo. Solo el operador puede autorizar un original `cleared` para un encargo `pending`, `paused_limit` o `failed`. La autorización se vincula al SHA-256 y no realiza ningún envío. El backend comprueba los derechos y el hash antes de cada llamada remota. `job status` muestra proveedor, modelo, Evidencia y resultado (`denied`, `authorized`, `sent` o `failed`). Los adaptadores remotos reciben solo el original autorizado, su identificador y los nombres de herramientas registradas, no el historial completo. La CLI solo habilita inferencia simulada o local. Las pruebas de transferencia usan un proveedor simulado sin red.
 
 En workspaces anteriores, repite `init` para añadir las restricciones y autorizaciones.
 

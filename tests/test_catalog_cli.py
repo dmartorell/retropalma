@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,14 +16,72 @@ class CatalogCLI(unittest.TestCase):
         self.workspace = Path(tmp.name) / 'research'
         self.cli('init')
 
-    def cli(self, *args: str) -> Any:
-        result = subprocess.run(
+    def invoke(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             [sys.executable, '-m', 'retropalma', 'research', '--workspace',
              str(self.workspace), *args],
             capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1],
         )
+
+    def cli(self, *args: str) -> Any:
+        result = self.invoke(*args)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    @unittest.skipUnless(os.getenv('RETROPALMA_GGUF'), 'Requiere pesos locales')
+    def test_real_fixture_and_adapter_switch(self) -> None:
+        local = ('--model', 'local', '--gguf', os.environ['RETROPALMA_GGUF'])
+        for adapter in (local, ('--model', 'simulated')):
+            with self.subTest(adapter=adapter[1]):
+                job_id = str(self.cli('job', 'create', '--fixture', '--model-calls', '3')['id'])
+                paused = self.cli('job', 'run', job_id, *local)
+                self.assertEqual(paused['status'], 'paused_limit')
+                self.assertEqual(len(paused['proposals']), 1)
+                evidence = self.cli('evidence', 'list')
+                job = self.cli('job', 'resume', job_id, '--model-calls', '5', *adapter)
+                self.assertEqual(job['status'], 'waiting_for_review')
+                self.assertEqual(job['proposals'][:1], paused['proposals'])
+                self.assertEqual(job['proposals'][1]['evidence'], ['plano'])
+                self.assertNotEqual(job['proposals'][0]['claim'], job['proposals'][1]['claim'])
+                self.assertEqual(len(job['proposals']), 2)
+                self.assertEqual(self.cli('evidence', 'list'), evidence)
+                self.assertEqual(job['usage']['remote_cost_micros'], 0)
+                calls = [e for e in job['events'] if e.get('provider') == 'local']
+                self.assertEqual(len(calls), 5 if adapter == local else 3)
+                for call in calls:
+                    self.assertGreater(call['tokens']['completion_tokens'], 0)
+                for proposal in job['proposals']:
+                    self.assertEqual(proposal['status'], 'pending')
+                    self.assertTrue(proposal['evidence'])
+                    self.assertNotIn('foto', proposal['evidence'])
+
+    @unittest.skipUnless(os.getenv('RETROPALMA_GGUF'), 'Requiere pesos locales')
+    def test_local_resume_checks_current_rights_before_inference(self) -> None:
+        job_id = str(self.cli('job', 'create', '--fixture', '--model-calls', '3')['id'])
+        self.cli('job', 'run', job_id)
+        self.cli('evidence', 'restrict', 'plano', 'private', '--reason', 'Revocado')
+        result = self.invoke('job', 'resume', job_id, '--model-calls', '5',
+                             '--model', 'local', '--gguf', os.environ['RETROPALMA_GGUF'])
+        self.assertNotEqual(result.returncode, 0)
+        job = self.cli('job', 'status', job_id)
+        self.assertEqual(job['events'][-2]['tokens'], {})
+        self.assertEqual(job['checkpoint']['steps'], 3)
+
+    def test_local_failure_is_safe_and_resumable_with_simulator(self) -> None:
+        job_id = str(self.cli('job', 'create', '--fixture')['id'])
+        result = self.invoke('job', 'run', job_id, '--model', 'local',
+                             '--gguf', str(self.workspace / 'private-path.gguf'))
+        self.assertNotEqual(result.returncode, 0)
+        job = self.cli('job', 'status', job_id)
+        self.assertEqual(job['status'], 'failed')
+        self.assertNotIn('private-path', result.stderr + str(job))
+        attempt = job['events'][-2]
+        self.assertEqual(attempt['provider'], 'local')
+        self.assertIn('structured_output', attempt['capabilities'])
+        self.assertTrue(attempt['model_error'])
+        resumed = self.cli('job', 'resume', job_id, '--model', 'simulated')
+        self.assertEqual(resumed['status'], 'waiting_for_review')
+        self.assertEqual(resumed['usage']['model_calls'], 6)
 
     def test_fixture_job_starts_pending(self) -> None:
         job = self.cli('job', 'create', '--fixture')
@@ -203,11 +262,7 @@ class CatalogCLI(unittest.TestCase):
         self.assertEqual(private['rights'], 'private')
         self.assertEqual(private['restriction'], 'Archivo familiar')
         self.cli('evidence', 'import', '--fixture')
-        result = subprocess.run(
-            [sys.executable, '-m', 'retropalma', 'research', '--workspace', str(self.workspace),
-             'snapshot', 'publish', job_id, '--crs', 'EPSG:25831'],
-            capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1],
-        )
+        result = self.invoke('snapshot', 'publish', job_id, '--crs', 'EPSG:25831')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Evidencia no autorizada: acta', result.stderr)
         self.assertFalse((self.workspace / 'snapshots').exists())

@@ -10,7 +10,7 @@ from typing import Any, Iterator
 
 from . import catalog, search
 from .fixture import Document
-from .model import Inference, RemoteModel, RemoteRequest, Step, ToolCall
+from .model import Inference, MeteredModel, RemoteModel, RemoteRequest, Step, ToolCall
 
 
 def _record(db: sqlite3.Connection, job_id: int, **event: object) -> None:
@@ -468,8 +468,21 @@ def _remote_request(db: sqlite3.Connection, workspace: Path, job_id: int,
     return RemoteRequest(model.evidence_id, original, tools)
 
 
+def _local_history(db: sqlite3.Connection, history: list[Step]) -> Iterator[Step]:
+    # A restriction may have been added since list_evidence was checkpointed.
+    for step in history:
+        rows = step.result.get('evidence')
+        if isinstance(rows, list):
+            visible = {row['id'] for row in catalog.list_evidence(db)
+                       if row['rights'] in ('cleared', 'reference_only')}
+            yield Step(step.call, {'evidence': [row for row in rows if row['id'] in visible]})
+        else:
+            yield step
+
+
 def _ask_model(db: sqlite3.Connection, job_id: int, model: Inference,
-               checkpoint: _Checkpoint, history: list[Step], request: RemoteRequest | None) -> None:
+               checkpoint: _Checkpoint, history: list[Step], request: RemoteRequest | None,
+               cost_micros: int) -> None:
     # The reservation is already durable. Leave SQLite free for cancellation during inference.
     start = monotonic()
     error: Exception | None = None
@@ -478,7 +491,7 @@ def _ask_model(db: sqlite3.Connection, job_id: int, model: Inference,
             assert request is not None
             call = model.invoke(request)
         else:
-            call = model.next_call(tuple(history))
+            call = model.next_call(tuple(_local_history(db, history)))
         checkpoint.pending = _encode_call(call)
     except Exception as exc:
         # Remote errors can quote request contents or credentials.
@@ -488,11 +501,16 @@ def _ask_model(db: sqlite3.Connection, job_id: int, model: Inference,
         db.execute('BEGIN IMMEDIATE')
         if isinstance(model, RemoteModel):
             _transfer_event(db, job_id, model, 'failed' if error else 'sent')
+        if isinstance(model, MeteredModel):
+            _record(db, job_id, provider=model.provider, model=model.model, tokens=model.tokens,
+                    capabilities=model.capabilities, cost_micros=cost_micros,
+                    **({'model_error': str(error)} if error else {}))
         if _job_state(db, job_id) != 'running':
             return
         checkpoint.save(db, job_id)
         if error is not None:
-            _record(db, job_id, model_error=str(error))
+            if not isinstance(model, MeteredModel):
+                _record(db, job_id, model_error=str(error))
             _set_state(db, job_id, 'failed')
     if error is not None:
         raise error
@@ -546,7 +564,7 @@ def _drive(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inferenc
         if error is not None:
             raise error
         if pending is None:
-            _ask_model(db, job_id, model, checkpoint, history, request)
+            _ask_model(db, job_id, model, checkpoint, history, request, model_cost_micros)
 
 
 def _start(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inference,

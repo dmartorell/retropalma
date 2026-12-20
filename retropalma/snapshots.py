@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
-from . import jobs
+from . import catalog, jobs
 
 
 ENGINE_VERSION = '0.1.0'
@@ -122,24 +122,26 @@ def _build(db: sqlite3.Connection, job_id: int, crs: str) -> dict[str, Any]:
     hashes: dict[str, str] = {}
     for decision in publishable:
         proposal_id = str(decision['proposal_id'])
+        references = []
+        for (ref,) in db.execute('SELECT evidence_id FROM proposal_evidence '
+                                 'WHERE proposal_id = ? ORDER BY evidence_id', (proposal_id,)):
+            evidence = catalog.reusable(db, ref)
+            if evidence is None:
+                raise ValueError(f'Evidencia no autorizada: {ref}')
+            references.append(evidence)
+        if not references:
+            raise ValueError(f'Propuesta sin Evidencias: {proposal_id}')
         if decision['action'] == 'unresolvable':
             gaps.append({'proposal_id': proposal_id, 'description': decision['reason']})
             continue
         original = db.execute('SELECT claim FROM proposal WHERE id = ?', (proposal_id,)).fetchone()
         claim = decision['corrected_claim'] or original['claim']
         intervals = {}
-        for row in db.execute('''
-            SELECT e.* FROM evidence e JOIN proposal_evidence pe ON e.id = pe.evidence_id
-            WHERE pe.proposal_id = ? ORDER BY e.id
-        ''', (proposal_id,)):
+        for row in references:
             ref = row['id']
-            if row['rights'] != 'cleared' or not row['sha256']:
-                raise ValueError(f'Evidencia no autorizada: {ref}')
             rights[ref] = row['rights']
             hashes[ref] = row['sha256']
             intervals[ref] = [row['year_from'], row['year_to']]
-        if not intervals:
-            raise ValueError(f'Propuesta sin Evidencias: {proposal_id}')
         observations.append({
             'proposal_id': proposal_id,
             'claim': claim,

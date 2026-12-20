@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Callable, Protocol
 
 from .fixture import PROPOSALS
 
@@ -18,6 +18,29 @@ class Step:
 
 class ModelProvider(Protocol):
     def next_call(self, history: tuple[Step, ...]) -> ToolCall | None: ...
+
+
+@dataclass(frozen=True)
+class RemoteRequest:
+    evidence_id: str
+    original: bytes
+    completed_tools: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class RemoteModel:
+    """The backend selects the destination and Evidence, never the model or a document."""
+    provider: str
+    model: str
+    evidence_id: str
+    invoke: Callable[[RemoteRequest], ToolCall | None]
+
+    def __post_init__(self) -> None:
+        if not all(value.strip() for value in (self.provider, self.model, self.evidence_id)):
+            raise ValueError('La transferencia requiere proveedor, modelo y Evidencia')
+
+
+Inference = ModelProvider | RemoteModel
 
 
 class SimulatedModel:

@@ -27,6 +27,8 @@ def run(args: argparse.Namespace) -> object:
                 jobs.run(db, workspace, job_id, SimulatedModel())
             elif args.action == 'resume':
                 jobs.resume(db, workspace, job_id, SimulatedModel(), limits=limits)
+            elif args.action == 'authorize-transfer':
+                jobs.authorize_transfer(db, job_id, args.evidence)
             elif args.action == 'cancel':
                 jobs.cancel(db, job_id)
             return jobs.status(db, job_id)
@@ -44,7 +46,9 @@ def run(args: argparse.Namespace) -> object:
             return snapshots.publish(db, workspace, args.id, args.crs)
         if args.action == 'import':
             catalog.import_fixture(db, workspace)
-        if args.action == 'show':
+        if args.action == 'restrict':
+            catalog.restrict(db, args.id, args.kind, args.reason)
+        if args.action in ('show', 'restrict'):
             return catalog.show_evidence(db, args.id)
         return catalog.list_evidence(db)
 
@@ -63,6 +67,9 @@ def main() -> None:
     for command in (create, resume):
         for key in jobs.DEFAULT_LIMITS:
             command.add_argument('--' + key.replace('_', '-'), type=int)
+    authorize = job.add_parser('authorize-transfer')
+    authorize.add_argument('id', type=int)
+    authorize.add_argument('evidence')
     for action in ('run', 'status', 'cancel'):
         job.add_parser(action).add_argument('id', type=int)
     proposal = commands.add_parser('proposal').add_subparsers(dest='action', required=True)
@@ -81,6 +88,10 @@ def main() -> None:
     actions.add_parser('import').add_argument('--fixture', action='store_true', required=True)
     actions.add_parser('list')
     actions.add_parser('show').add_argument('id')
+    restrict = actions.add_parser('restrict')
+    restrict.add_argument('id')
+    restrict.add_argument('kind', choices=catalog.RESTRICTIONS)
+    restrict.add_argument('--reason', required=True)
     args = parser.parse_args()
     try:
         print(json.dumps(run(args), ensure_ascii=False, indent=2))

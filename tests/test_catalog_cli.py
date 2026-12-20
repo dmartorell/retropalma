@@ -184,6 +184,36 @@ class CatalogCLI(unittest.TestCase):
         self.assertEqual(pending_snapshot['observations'], [])
         self.assertEqual(pending_snapshot['decisions'], [])
 
+    def test_transfer_authorization_is_persisted_without_sending_content(self) -> None:
+        self.cli('evidence', 'import', '--fixture')
+        job_id = str(self.cli('job', 'create', '--fixture')['id'])
+        self.cli('job', 'authorize-transfer', job_id, 'acta')
+        job = self.cli('job', 'status', job_id)
+        self.assertEqual(job['status'], 'pending')
+        self.assertEqual(job['events'][-1]['authorization'], 'remote_original')
+        self.assertEqual(job['events'][-1]['evidence'], 'acta')
+        self.assertEqual(job['events'][-1]['sha256'], self.cli('evidence', 'show', 'acta')['sha256'])
+        self.assertFalse(any('transfer' in event for event in job['events']))
+
+    def test_restriction_after_review_blocks_publication_even_for_a_gap(self) -> None:
+        job_id = str(self.cli('job', 'create', '--fixture')['id'])
+        proposal = self.cli('job', 'run', job_id)['proposals'][0]['id']
+        self.cli('proposal', 'review', proposal, 'unresolvable', '--reason', 'Texto reservado')
+        private = self.cli('evidence', 'restrict', 'acta', 'private', '--reason', 'Archivo familiar')
+        self.assertEqual(private['rights'], 'private')
+        self.assertEqual(private['restriction'], 'Archivo familiar')
+        self.cli('evidence', 'import', '--fixture')
+        result = subprocess.run(
+            [sys.executable, '-m', 'retropalma', 'research', '--workspace', str(self.workspace),
+             'snapshot', 'publish', job_id, '--crs', 'EPSG:25831'],
+            capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1],
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Evidencia no autorizada: acta', result.stderr)
+        self.assertFalse((self.workspace / 'snapshots').exists())
+        self.assertFalse((self.workspace / 'reports').exists())
+        self.assertEqual(self.cli('job', 'status', job_id)['status'], 'waiting_for_review')
+
     def test_import_and_inspect_offline(self) -> None:
         self.assertEqual(self.cli('evidence', 'list'), [])
         self.cli('evidence', 'import', '--fixture')
@@ -203,6 +233,7 @@ class CatalogCLI(unittest.TestCase):
         self.assertIsNone(photo['years'])
         self.assertIsNone(photo['coverage'])
         self.assertEqual(photo['rights'], 'reference_only')
+        self.assertEqual(photo['restriction'], 'Sin permiso de reproducción')
         self.assertEqual(photo['acquisitions'][0]['url'], 'https://archivo.example/foto')
 
     def test_proposal_examples_are_linked_but_not_reviewed(self) -> None:

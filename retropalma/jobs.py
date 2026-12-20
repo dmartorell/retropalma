@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import fcntl
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -8,7 +9,7 @@ from time import monotonic
 from typing import Any, Iterator
 
 from . import catalog
-from .model import ModelProvider, Step, ToolCall
+from .model import Inference, RemoteModel, RemoteRequest, Step, ToolCall
 
 
 def _record(db: sqlite3.Connection, job_id: int, **event: object) -> None:
@@ -127,6 +128,24 @@ def _set_state(db: sqlite3.Connection, job_id: int, target: str, **detail: objec
     _record(db, job_id, status=target, **detail)
 
 
+def authorize_transfer(db: sqlite3.Connection, job_id: int, evidence_id: str) -> None:
+    """Operator action, deliberately not a model tool."""
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        state = _job_state(db, job_id)
+        if state not in ('pending', 'paused_limit', 'failed'):
+            raise ValueError(f'No se puede autorizar una transferencia desde {state}')
+        evidence = catalog.reusable(db, evidence_id)
+        if evidence is None:
+            raise ValueError(f'Evidencia no autorizada: {evidence_id}')
+        digest = evidence['sha256']
+        db.execute('''
+            INSERT INTO transfer_grant(job_id, evidence_id, sha256) VALUES (?, ?, ?)
+            ON CONFLICT(job_id, evidence_id) DO UPDATE SET sha256 = excluded.sha256
+        ''', (job_id, evidence_id, digest))
+        _record(db, job_id, authorization='remote_original', evidence=evidence_id, sha256=digest)
+
+
 def cancel(db: sqlite3.Connection, job_id: int) -> None:
     with db:
         db.execute('BEGIN IMMEDIATE')
@@ -171,7 +190,8 @@ def _execute(db: sqlite3.Connection, workspace: Path, job_id: int,
                 return {'error': 'La replanificación necesita un motivo'}
             return {'replanned': True}
         case 'list_evidence':
-            return {'evidence': catalog.list_evidence(db)}
+            return {'evidence': [item for item in catalog.list_evidence(db)
+                                 if item['rights'] in ('cleared', 'reference_only')]}
         case 'propose':
             for key in ('claim', 'justification'):
                 text = args[key]
@@ -183,9 +203,7 @@ def _execute(db: sqlite3.Connection, workspace: Path, job_id: int,
                     or len(set(references)) != len(references)):
                 return {'error': 'Referencias inválidas'}
             for ref in references:
-                allowed = db.execute("SELECT 1 FROM evidence WHERE id = ? AND rights = 'cleared'",
-                                     (ref,)).fetchone()
-                if not allowed:
+                if not catalog.reusable(db, ref):
                     return {'error': f'Evidencia inexistente o no autorizada: {ref}'}
             proposal_id = f'job-{job_id}-{number}'
             db.execute('INSERT INTO proposal(id, claim, justification) VALUES (?, ?, ?)',
@@ -285,18 +303,54 @@ def _apply_pending(db: sqlite3.Connection, workspace: Path, job_id: int,
         checkpoint.save(db, job_id)
 
 
-def _ask_model(db: sqlite3.Connection, job_id: int, model: ModelProvider,
-               checkpoint: _Checkpoint, history: list[Step]) -> None:
+def _transfer_event(db: sqlite3.Connection, job_id: int, model: RemoteModel,
+                    result: str, **detail: object) -> None:
+    _record(db, job_id, transfer=result, provider=model.provider, model=model.model,
+            evidence=model.evidence_id, **detail)
+
+
+def _remote_request(db: sqlite3.Connection, workspace: Path, job_id: int,
+                    model: RemoteModel, history: list[Step]) -> RemoteRequest:
+    row = db.execute('''
+        SELECT e.sha256 FROM reusable_evidence e JOIN transfer_grant g
+          ON g.evidence_id = e.id AND g.sha256 = e.sha256
+        WHERE g.job_id = ? AND e.id = ?
+    ''', (job_id, model.evidence_id)).fetchone()
+    if row is None:
+        raise ValueError('Transferencia denegada: faltan derechos o autorización del encargo')
+    digest = row[0]
+    try:
+        original = (workspace / 'blobs' / digest).read_bytes()
+    except OSError:
+        raise ValueError('Transferencia denegada: original no disponible') from None
+    if hashlib.sha256(original).hexdigest() != digest:
+        raise ValueError('Transferencia denegada: contenido dañado')
+    # Prior tool arguments and results may contain other Evidencias or external instructions.
+    tools = tuple(step.call.tool for step in history
+                  if isinstance(step.call.tool, str) and step.call.tool in TOOLS)
+    return RemoteRequest(model.evidence_id, original, tools)
+
+
+def _ask_model(db: sqlite3.Connection, job_id: int, model: Inference,
+               checkpoint: _Checkpoint, history: list[Step], request: RemoteRequest | None) -> None:
     # The reservation is already durable. Leave SQLite free for cancellation during inference.
     start = monotonic()
     error: Exception | None = None
     try:
-        checkpoint.pending = _encode_call(model.next_call(tuple(history)))
+        if isinstance(model, RemoteModel):
+            assert request is not None
+            call = model.invoke(request)
+        else:
+            call = model.next_call(tuple(history))
+        checkpoint.pending = _encode_call(call)
     except Exception as exc:
-        error = exc
+        # Remote errors can quote request contents or credentials.
+        error = ValueError('Error del proveedor remoto') if isinstance(model, RemoteModel) else exc
     checkpoint.usage['time_seconds'] += monotonic() - start
     with db:
         db.execute('BEGIN IMMEDIATE')
+        if isinstance(model, RemoteModel):
+            _transfer_event(db, job_id, model, 'failed' if error else 'sent')
         if _job_state(db, job_id) != 'running':
             return
         checkpoint.save(db, job_id)
@@ -307,11 +361,12 @@ def _ask_model(db: sqlite3.Connection, job_id: int, model: ModelProvider,
         raise error
 
 
-def _drive(db: sqlite3.Connection, workspace: Path, job_id: int, model: ModelProvider,
+def _drive(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inference,
            checkpoint: _Checkpoint, history: list[Step], permissions: frozenset[str],
            model_cost_micros: int) -> None:
     while True:
-        error = None
+        error: Exception | None = None
+        request = None
         with db:
             db.execute('BEGIN IMMEDIATE')
             if _job_state(db, job_id) != 'running':
@@ -330,9 +385,19 @@ def _drive(db: sqlite3.Connection, workspace: Path, job_id: int, model: ModelPro
                                                         'remote_cost_micros',
                                                         requested=model_cost_micros))):
                     return
-                checkpoint.usage['model_calls'] += 1
-                checkpoint.usage['remote_cost_micros'] += model_cost_micros
-                checkpoint.save(db, job_id)
+                if isinstance(model, RemoteModel):
+                    try:
+                        request = _remote_request(db, workspace, job_id, model, history)
+                    except ValueError as exc:
+                        error = exc
+                        _transfer_event(db, job_id, model, 'denied', reason=str(exc))
+                        _set_state(db, job_id, 'failed')
+                    else:
+                        _transfer_event(db, job_id, model, 'authorized')
+                if error is None:
+                    checkpoint.usage['model_calls'] += 1
+                    checkpoint.usage['remote_cost_micros'] += model_cost_micros
+                    checkpoint.save(db, job_id)
             elif pending.get('done'):
                 proposed = any('proposal_id' in step.result for step in history)
                 checkpoint.pending = None
@@ -344,10 +409,10 @@ def _drive(db: sqlite3.Connection, workspace: Path, job_id: int, model: ModelPro
         if error is not None:
             raise error
         if pending is None:
-            _ask_model(db, job_id, model, checkpoint, history)
+            _ask_model(db, job_id, model, checkpoint, history, request)
 
 
-def _start(db: sqlite3.Connection, workspace: Path, job_id: int, model: ModelProvider,
+def _start(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inference,
            allowed: tuple[str, ...], limits: dict[str, int] | None,
            permissions: frozenset[str], model_cost_micros: int) -> None:
     if type(model_cost_micros) is not int or model_cost_micros < 0:
@@ -368,13 +433,13 @@ def _start(db: sqlite3.Connection, workspace: Path, job_id: int, model: ModelPro
                model_cost_micros)
 
 
-def run(db: sqlite3.Connection, workspace: Path, job_id: int, model: ModelProvider,
+def run(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inference,
         *, permissions: frozenset[str] = frozenset(TOOLS), model_cost_micros: int = 0) -> None:
     """Run an untouched job. The trusted adapter supplies the cost ceiling per call."""
     _start(db, workspace, job_id, model, ('pending',), None, permissions, model_cost_micros)
 
 
-def resume(db: sqlite3.Connection, workspace: Path, job_id: int, model: ModelProvider,
+def resume(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inference,
            *, limits: dict[str, int] | None = None, permissions: frozenset[str] = frozenset(TOOLS),
            model_cost_micros: int = 0) -> None:
     """Resume a stopped job, or recover a running job whose runner no longer holds the lock."""

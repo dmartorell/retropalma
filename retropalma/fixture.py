@@ -13,6 +13,7 @@ class Document:
     url: str
     rights: Literal['cleared', 'reference_only']
     original: str | None
+    restriction: str | None = None
 
 
 ARCHIVE = 'Archivo sintético'
@@ -34,7 +35,8 @@ DOCUMENTS = (
              PRESS, 'https://prensa.example/nota', 'cleared',
              'Nota sintética de 1978: el edificio A de la parcela 1 se terminó en 1977.'),
     Document('foto', 'Fotografía sin permiso de reproducción', None, None,
-             ARCHIVE, 'https://archivo.example/foto', 'reference_only', None),
+             ARCHIVE, 'https://archivo.example/foto', 'reference_only', None,
+             'Sin permiso de reproducción'),
 )
 
 # Casos para revisión posterior, no decisiones ni observaciones aceptadas.

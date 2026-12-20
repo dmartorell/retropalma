@@ -63,6 +63,14 @@ class JobContract(unittest.TestCase):
             self.assertEqual(catalog.list_evidence(self.db), [])
             self.assertEqual(list((self.workspace / 'blobs').iterdir()), [])
 
+    def test_non_json_argument_does_not_break_audit_or_leave_job_running(self) -> None:
+        model = ScriptedModel(ToolCall('import_fixture', {'path': self.workspace}))
+        jobs.run(self.db, self.workspace, self.job_id, model)
+        job = jobs.status(self.db, self.job_id)
+        self.assertEqual(job['status'], 'failed')
+        self.assertIn('error', job['events'][2]['result'])
+        self.assertEqual(catalog.list_evidence(self.db), [])
+
     def test_rejected_calls_are_audited_without_changing_valid_proposals(self) -> None:
         valid: dict[str, object] = {'claim': 'Edificio A', 'justification': 'Consta en acta',
                                     'evidence': ['acta']}

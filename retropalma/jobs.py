@@ -106,8 +106,15 @@ def run(db: sqlite3.Connection, workspace: Path, job_id: int, model: ModelProvid
             if call is None:
                 break
             with db:
-                result = _execute(db, workspace, job_id, call, number, permissions)
-                _record(db, job_id, tool=call.tool, arguments=call.arguments, result=result)
+                try:
+                    json.dumps((call.tool, call.arguments), allow_nan=False)
+                except (TypeError, ValueError, RecursionError):
+                    result: dict[str, object] = {'error': 'Llamada no serializable como JSON'}
+                    tool = call.tool if isinstance(call.tool, str) else None
+                    _record(db, job_id, tool=tool, arguments=None, result=result)
+                else:
+                    result = _execute(db, workspace, job_id, call, number, permissions)
+                    _record(db, job_id, tool=call.tool, arguments=call.arguments, result=result)
         except Exception as error:
             if call is None:
                 _record(db, job_id, model_error=str(error))

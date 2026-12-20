@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from . import catalog, jobs
+from . import catalog, jobs, reviews, snapshots
 from .model import SimulatedModel
 
 
@@ -24,6 +24,18 @@ def run(args: argparse.Namespace) -> object:
             if args.action == 'run':
                 jobs.run(db, workspace, job_id, SimulatedModel())
             return jobs.status(db, job_id)
+        if args.command == 'proposal':
+            actions: dict[str, reviews.ReviewAction] = {
+                'accept': 'accepted',
+                'correct': 'corrected',
+                'reject': 'rejected',
+                'unresolvable': 'unresolvable',
+            }
+            return reviews.review(db, args.id, actions[args.review_action],
+                                  args.reason, args.claim, confidence=args.confidence,
+                                  uncertainty=args.uncertainty)
+        if args.command == 'snapshot':
+            return snapshots.publish(db, workspace, args.id, args.crs)
         if args.action == 'import':
             catalog.import_fixture(db, workspace)
         if args.action == 'show':
@@ -41,6 +53,18 @@ def main() -> None:
     job.add_parser('create').add_argument('--fixture', action='store_true', required=True)
     job.add_parser('run').add_argument('id', type=int)
     job.add_parser('status').add_argument('id', type=int)
+    proposal = commands.add_parser('proposal').add_subparsers(dest='action', required=True)
+    review = proposal.add_parser('review')
+    review.add_argument('id')
+    review.add_argument('review_action', choices=('accept', 'correct', 'reject', 'unresolvable'))
+    review.add_argument('--reason', required=True)
+    review.add_argument('--claim')
+    review.add_argument('--confidence', choices=('documented', 'reconstructed', 'estimated', 'generated'))
+    review.add_argument('--uncertainty')
+    snapshot = commands.add_parser('snapshot').add_subparsers(dest='action', required=True)
+    publish = snapshot.add_parser('publish')
+    publish.add_argument('id', type=int)
+    publish.add_argument('--crs', required=True)
     actions = commands.add_parser('evidence').add_subparsers(dest='action', required=True)
     actions.add_parser('import').add_argument('--fixture', action='store_true', required=True)
     actions.add_parser('list')

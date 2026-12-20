@@ -27,6 +27,16 @@ python3 -m retropalma research --workspace data/agent job status 1
 
 El encargo cubre las parcelas 1 y 2 del sector sintético A entre 1974 y 1978. El backend importa las evidencias, consulta el catálogo y registra dos propuestas pendientes. `status` muestra sus justificaciones, referencias y el historial de transiciones, llamadas y resultados. `waiting_for_review` indica que falta revisión humana. Si el workspace es anterior a los encargos, repite `init` para añadir las tablas sin borrar datos.
 
+Revisa cada propuesta usando el identificador mostrado por `job run`. Las decisiones disponibles son `accept`, `correct`, `reject` y `unresolvable`. Una corrección requiere `--claim` y todas las decisiones requieren `--reason`. Al aceptar o corregir puedes indicar `--confidence` (`documented`, `reconstructed`, `estimated`, `generated`) y `--uncertainty`. Sin valoración explícita, la confianza queda en `null`:
+
+```sh
+python3 -m retropalma research --workspace data/agent proposal review job-1-3 accept --reason "El plano y el acta son concordantes."
+python3 -m retropalma research --workspace data/agent proposal review job-1-4 correct --claim "No se puede determinar el estado de la parcela 2." --reason "Se descarta la inferencia de solar vacío." --uncertainty "La parcela no es legible."
+python3 -m retropalma research --workspace data/agent snapshot publish 1 --crs EPSG:25831
+```
+
+Cada publicación crea una versión JSON nueva en `snapshots/` y un informe trazable en `reports/`. Las versiones anteriores no se sobrescriben. `job status` conserva la propuesta original y todas sus decisiones. Solo cuenta la última: `accept` y `correct` producen observaciones, `unresolvable` registra un hueco y `reject` excluye la propuesta. Las pendientes tampoco se publican. Repite `init` en workspaces anteriores para añadir las tablas de revisión y publicación.
+
 Pruebas offline en espacios de trabajo temporales:
 
 ```sh

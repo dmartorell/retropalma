@@ -37,6 +37,12 @@ def status(db: sqlite3.Connection, job_id: int) -> dict[str, Any]:
     return job
 
 
+def record_publication(db: sqlite3.Connection, job_id: int, version: int) -> None:
+    """Complete the job within the publication transaction."""
+    db.execute("UPDATE job SET status = 'completed' WHERE id = ?", (job_id,))
+    _record(db, job_id, status='completed', snapshot_version=version)
+
+
 def _transition(db: sqlite3.Connection, job_id: int, previous: str, target: str) -> None:
     with db:
         changed = db.execute('UPDATE job SET status = ? WHERE id = ? AND status = ?',

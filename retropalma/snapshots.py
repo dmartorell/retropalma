@@ -1,0 +1,193 @@
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+from typing import Any
+
+from . import jobs
+
+
+ENGINE_VERSION = '0.1.0'
+SCHEMA_VERSION = 1
+
+
+def _canonical(data: object) -> bytes:
+    return json.dumps(data, ensure_ascii=False, sort_keys=True,
+                      separators=(',', ':')).encode('utf-8')
+
+
+def _latest_decisions(db: sqlite3.Connection, job_id: int) -> list[dict[str, Any]]:
+    rows = db.execute('''
+        SELECT d.* FROM review_decision d
+        JOIN job_proposal jp ON jp.proposal_id = d.proposal_id
+        WHERE jp.job_id = ?
+          AND d.id = (SELECT MAX(latest.id) FROM review_decision latest
+                      WHERE latest.proposal_id = d.proposal_id)
+        ORDER BY jp.rowid
+    ''', (job_id,))
+    return [dict(row) for row in rows]
+
+
+def _report(snapshot: dict[str, Any]) -> str:
+    lines = [
+        f"# Snapshot de investigación v{snapshot['version']}",
+        '',
+        f"- Área: {snapshot['area']}",
+        f"- Periodo: {snapshot['period'][0]}–{snapshot['period'][1]}",
+        f"- CRS: {snapshot['crs']}",
+        f"- Hash del snapshot: `{snapshot['hashes']['content_sha256']}`",
+        '',
+        '## Observaciones históricas',
+        '',
+    ]
+    if not snapshot['observations']:
+        lines.append('Ninguna observación revisada fue publicada.')
+    for observation in snapshot['observations']:
+        lines.extend([
+            f"### Propuesta `{observation['proposal_id']}`",
+            '',
+            observation['claim'],
+            '',
+            f"Decisión: `{observation['decision_id']}` ({observation['action']}).",
+            '',
+        ])
+        for evidence_id in observation['evidence']:
+            digest = snapshot['hashes']['evidence'][evidence_id]
+            lines.append(f"- Evidencia `{evidence_id}` · SHA-256 `{digest}`")
+        lines.append('')
+    lines.extend(['## Incertidumbres', ''])
+    if not snapshot['uncertainties']:
+        lines.append('No se registraron incertidumbres de revisión.')
+    for uncertainty in snapshot['uncertainties']:
+        lines.append(f"- Propuesta `{uncertainty['proposal_id']}`: {uncertainty['description']}")
+    lines.extend(['', '## Huecos de cobertura', ''])
+    if not snapshot['gaps']:
+        lines.append('No se registraron huecos no resolubles.')
+    for gap in snapshot['gaps']:
+        lines.append(f"- Propuesta `{gap['proposal_id']}`: {gap['description']}")
+    lines.extend(['', '## Decisiones de revisión', ''])
+    if not snapshot['decisions']:
+        lines.append('Ninguna decisión publicable.')
+    for decision in snapshot['decisions']:
+        lines.append(
+            f"- `{decision['id']}` · Propuesta `{decision['proposal_id']}` · "
+            f"{decision['action']}: {decision['reason']}"
+        )
+    lines.extend(['', '## Derechos', ''])
+    if not snapshot['rights']:
+        lines.append('Ninguna Evidencia incorporada.')
+    for evidence_id, rights in snapshot['rights'].items():
+        lines.append(f"- Evidencia `{evidence_id}`: `{rights}`")
+    return '\n'.join(lines) + '\n'
+
+
+def publish(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> dict[str, Any]:
+    crs = crs.strip()
+    if not crs:
+        raise ValueError('El Snapshot de investigación requiere un CRS.')
+    written: list[Path] = []
+    try:
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            snapshot = _build(db, job_id, crs)
+            _write(workspace, snapshot, written)
+            db.execute('''
+                INSERT INTO research_snapshot(job_id, version, created_at, crs, sha256,
+                                              path, report_path)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            ''', (job_id, snapshot['version'], snapshot['created_at'], crs,
+                  snapshot['hashes']['content_sha256'], snapshot['path'], snapshot['report_path']))
+            jobs.record_publication(db, job_id, snapshot['version'])
+    except Exception:
+        for path in written:
+            path.unlink(missing_ok=True)
+        raise
+    return snapshot
+
+
+def _build(db: sqlite3.Connection, job_id: int, crs: str) -> dict[str, Any]:
+    job = db.execute('SELECT * FROM job WHERE id = ?', (job_id,)).fetchone()
+    if job is None:
+        raise ValueError(f'Encargo no encontrado: {job_id}')
+    if job['status'] not in ('waiting_for_review', 'completed'):
+        raise ValueError(f'El encargo {job_id} no está listo para publicar.')
+    decisions = _latest_decisions(db, job_id)
+    publishable = [decision for decision in decisions
+                   if decision['action'] in ('accepted', 'corrected', 'unresolvable')]
+    observations: list[dict[str, Any]] = []
+    uncertainties: list[dict[str, str]] = []
+    gaps: list[dict[str, str]] = []
+    rights: dict[str, str] = {}
+    hashes: dict[str, str] = {}
+    for decision in publishable:
+        proposal_id = str(decision['proposal_id'])
+        if decision['action'] == 'unresolvable':
+            gaps.append({'proposal_id': proposal_id, 'description': decision['reason']})
+            continue
+        original = db.execute('SELECT claim FROM proposal WHERE id = ?', (proposal_id,)).fetchone()
+        claim = decision['corrected_claim'] or original['claim']
+        intervals = {}
+        for row in db.execute('''
+            SELECT e.* FROM evidence e JOIN proposal_evidence pe ON e.id = pe.evidence_id
+            WHERE pe.proposal_id = ? ORDER BY e.id
+        ''', (proposal_id,)):
+            ref = row['id']
+            if row['rights'] != 'cleared' or not row['sha256']:
+                raise ValueError(f'Evidencia no autorizada: {ref}')
+            rights[ref] = row['rights']
+            hashes[ref] = row['sha256']
+            intervals[ref] = [row['year_from'], row['year_to']]
+        if not intervals:
+            raise ValueError(f'Propuesta sin Evidencias: {proposal_id}')
+        observations.append({
+            'proposal_id': proposal_id,
+            'claim': claim,
+            'action': decision['action'],
+            'decision_id': decision['id'],
+            'evidence': list(intervals),
+            'intervals': intervals,
+            'confidence': decision['confidence'],
+        })
+        if decision['uncertainty']:
+            uncertainties.append({'proposal_id': proposal_id,
+                                  'description': decision['uncertainty']})
+    current = db.execute('SELECT COALESCE(MAX(version), 0) FROM research_snapshot '
+                         'WHERE job_id = ?', (job_id,)).fetchone()[0]
+    version = int(current) + 1
+    relative_path = Path('snapshots') / f'job-{job_id}-v{version:04d}.json'
+    relative_report = Path('reports') / f'job-{job_id}-v{version:04d}.md'
+    created_at = datetime.now(timezone.utc).isoformat()
+    snapshot: dict[str, Any] = {
+        'id': relative_path.stem,
+        'schema_version': SCHEMA_VERSION,
+        'engine_version': ENGINE_VERSION,
+        'job_id': job_id,
+        'version': version,
+        'created_at': created_at,
+        'area': job['area'],
+        'period': [job['year_from'], job['year_to']],
+        'crs': crs,
+        'observations': observations,
+        'uncertainties': uncertainties,
+        'rights': rights,
+        'decisions': publishable,
+        'gaps': gaps,
+        'hashes': {
+            'evidence': hashes,
+        },
+        'path': str(relative_path),
+        'report_path': str(relative_report),
+    }
+    snapshot['hashes']['content_sha256'] = hashlib.sha256(_canonical(snapshot)).hexdigest()
+    return snapshot
+
+
+def _write(workspace: Path, snapshot: dict[str, Any], written: list[Path]) -> None:
+    for key, content in [('path', json.dumps(snapshot, ensure_ascii=False, indent=2) + '\n'),
+                         ('report_path', _report(snapshot))]:
+        path = workspace / snapshot[key]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('x', encoding='utf-8') as output:
+            written.append(path)
+            output.write(content)

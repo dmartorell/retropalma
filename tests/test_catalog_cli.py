@@ -55,6 +55,107 @@ class CatalogCLI(unittest.TestCase):
             self.assertEqual(step['arguments']['claim'], proposal['claim'])
             self.assertEqual(proposal['status'], 'pending')
 
+    def test_review_and_publish_versioned_immutable_snapshot(self) -> None:
+        job_id = str(self.cli('job', 'create', '--fixture')['id'])
+        proposals = self.cli('job', 'run', job_id)['proposals']
+        presence, vacant = [proposal['id'] for proposal in proposals]
+
+        accepted = self.cli('proposal', 'review', presence, 'accept',
+                            '--reason', 'El plano y el acta son concordantes.',
+                            '--confidence', 'documented')
+        corrected = self.cli('proposal', 'review', vacant, 'correct',
+                             '--reason', 'Se descarta la inferencia de solar vacío.',
+                             '--uncertainty', 'La parcela no es legible.',
+                             '--claim', 'No se puede determinar el estado de la parcela 2.')
+        self.assertEqual(accepted['action'], 'accepted')
+        self.assertEqual(corrected['action'], 'corrected')
+        reviewed = self.cli('job', 'status', job_id)['proposals']
+        self.assertEqual(reviewed[0]['status'], 'accepted')
+        self.assertEqual(reviewed[1]['status'], 'corrected')
+        self.assertEqual(reviewed[1]['claim'], 'La parcela 2 estaba vacía.')
+        self.assertEqual(reviewed[1]['decisions'][0]['corrected_claim'],
+                         'No se puede determinar el estado de la parcela 2.')
+
+        first = self.cli('snapshot', 'publish', job_id, '--crs', 'EPSG:25831')
+        first_path = self.workspace / first['path']
+        report_path = self.workspace / first['report_path']
+        original_bytes = first_path.read_bytes()
+        self.assertEqual(json.loads(original_bytes), first)
+        self.assertEqual(first['version'], 1)
+        self.assertTrue(first['id'])
+        self.assertTrue(first['engine_version'])
+        self.assertEqual(first['schema_version'], 1)
+        self.assertEqual(first['observations'][0]['confidence'], 'documented')
+        self.assertIsNone(first['observations'][1]['confidence'])
+        self.assertEqual(first['observations'][0]['intervals'],
+                         {'acta': [1974, 1974], 'plano': [1974, 1975]})
+        self.assertEqual(first['observations'][1]['intervals'], {'plano': [1974, 1975]})
+        job = self.cli('job', 'status', job_id)
+        self.assertEqual(job['status'], 'completed')
+        self.assertEqual(job['events'][-1]['status'], 'completed')
+        self.assertEqual(first['area'], 'Sector sintético A')
+        self.assertEqual(first['period'], [1974, 1978])
+        self.assertEqual(first['crs'], 'EPSG:25831')
+        self.assertEqual([item['claim'] for item in first['observations']], [
+            'El edificio A figura en el plano de 1974–1975.',
+            'No se puede determinar el estado de la parcela 2.',
+        ])
+        self.assertEqual(first['uncertainties'], [
+            {'proposal_id': vacant, 'description': 'La parcela no es legible.'},
+        ])
+        self.assertEqual(first['gaps'], [])
+        self.assertEqual(set(first['rights']), {'acta', 'plano'})
+        self.assertTrue(all(first['hashes']['evidence'].values()))
+        self.assertEqual(len(first['hashes']['content_sha256']), 64)
+        report = report_path.read_text(encoding='utf-8')
+        self.assertIn('# Snapshot de investigación v1', report)
+        self.assertIn(f'Propuesta `{presence}`', report)
+        self.assertIn('Evidencia `acta`', report)
+        self.assertIn(first['hashes']['evidence']['acta'], report)
+
+        self.cli('proposal', 'review', presence, 'correct',
+                 '--reason', 'La fecha exacta sigue siendo un intervalo.',
+                 '--claim', 'El edificio A figura en el plano fechado entre 1974 y 1975.')
+        second = self.cli('snapshot', 'publish', job_id, '--crs', 'EPSG:25831')
+        self.assertEqual(second['version'], 2)
+        self.assertNotEqual(first['id'], second['id'])
+        self.assertEqual(second['uncertainties'], first['uncertainties'])
+        self.assertEqual(report_path.read_text(encoding='utf-8'), report)
+        history = self.cli('job', 'status', job_id)['proposals'][0]['decisions']
+        self.assertEqual([d['action'] for d in history], ['accepted', 'corrected'])
+        self.assertIn(history[-1]['corrected_claim'],
+                      [o['claim'] for o in second['observations']])
+        self.assertNotEqual(second['hashes']['content_sha256'],
+                            first['hashes']['content_sha256'])
+        self.assertEqual(first_path.read_bytes(), original_bytes)
+        self.assertTrue((self.workspace / second['path']).is_file())
+
+    def test_rejected_pending_and_unresolvable_proposals_do_not_become_observations(self) -> None:
+        job_id = str(self.cli('job', 'create', '--fixture')['id'])
+        proposals = self.cli('job', 'run', job_id)['proposals']
+        rejected, unresolved = [proposal['id'] for proposal in proposals]
+        self.cli('proposal', 'review', rejected, 'reject',
+                 '--reason', 'Las fuentes no sostienen esta interpretación.')
+        self.cli('proposal', 'review', unresolved, 'unresolvable',
+                 '--reason', 'Hace falta una imagen legible de la parcela 2.')
+        snapshot = self.cli('snapshot', 'publish', job_id, '--crs', 'EPSG:25831')
+        self.assertEqual(snapshot['observations'], [])
+        self.assertEqual(snapshot['uncertainties'], [])
+        self.assertEqual(snapshot['rights'], {})
+        self.assertEqual(snapshot['hashes']['evidence'], {})
+        self.assertEqual(snapshot['gaps'], [{
+            'proposal_id': unresolved,
+            'description': 'Hace falta una imagen legible de la parcela 2.',
+        }])
+        self.assertNotIn(rejected, json.dumps(snapshot, ensure_ascii=False))
+
+        pending_job = str(self.cli('job', 'create', '--fixture')['id'])
+        self.cli('job', 'run', pending_job)
+        pending_snapshot = self.cli('snapshot', 'publish', pending_job,
+                                    '--crs', 'EPSG:25831')
+        self.assertEqual(pending_snapshot['observations'], [])
+        self.assertEqual(pending_snapshot['decisions'], [])
+
     def test_import_and_inspect_offline(self) -> None:
         self.assertEqual(self.cli('evidence', 'list'), [])
         self.cli('evidence', 'import', '--fixture')

@@ -45,6 +45,22 @@ def initialize(workspace: Path) -> None:
                 evidence_id TEXT NOT NULL REFERENCES evidence(id),
                 PRIMARY KEY (proposal_id, evidence_id)
             );
+            CREATE TABLE IF NOT EXISTS review_decision (
+                id INTEGER PRIMARY KEY,
+                proposal_id TEXT NOT NULL REFERENCES proposal(id),
+                action TEXT NOT NULL CHECK (action IN
+                    ('accepted', 'corrected', 'rejected', 'unresolvable')),
+                reason TEXT NOT NULL, corrected_claim TEXT, confidence TEXT, uncertainty TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                CHECK ((action = 'corrected' AND corrected_claim IS NOT NULL)
+                    OR (action != 'corrected' AND corrected_claim IS NULL))
+            );
+            CREATE TABLE IF NOT EXISTS research_snapshot (
+                id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES job(id),
+                version INTEGER NOT NULL, created_at TEXT NOT NULL, crs TEXT NOT NULL,
+                sha256 TEXT NOT NULL UNIQUE, path TEXT NOT NULL UNIQUE,
+                report_path TEXT NOT NULL UNIQUE, UNIQUE(job_id, version)
+            );
         ''')
     finally:
         db.close()
@@ -115,4 +131,9 @@ def show_proposal(db: sqlite3.Connection, proposal_id: str) -> dict[str, object]
     proposal = db.execute('SELECT * FROM proposal WHERE id = ?', (proposal_id,)).fetchone()
     refs = db.execute('SELECT evidence_id FROM proposal_evidence '
                       'WHERE proposal_id = ? ORDER BY evidence_id', (proposal_id,))
-    return {**dict(proposal), 'evidence': [ref[0] for ref in refs]}
+    decisions = db.execute('''
+        SELECT id, action, reason, corrected_claim, confidence, uncertainty, created_at
+        FROM review_decision WHERE proposal_id = ? ORDER BY id
+    ''', (proposal_id,))
+    return {**dict(proposal), 'evidence': [ref[0] for ref in refs],
+            'decisions': [dict(decision) for decision in decisions]}

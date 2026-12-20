@@ -1,0 +1,58 @@
+# Paquete de evaluación FMM (#9)
+
+La versión `v1` fija el Área de investigación, el Encargo y la referencia del revisor. No ejecuta el piloto ni emite veredictos: eso corresponde a [#10](https://github.com/dmartorell/retropalma/issues/10).
+
+## Entrada geográfica
+
+- [`encargo.json`](v1/input/encargo.json): periodo principal 1970–1980 y contrastes 1965–1969 y 1981–1985, todos inclusivos.
+- [`eje.geojson`](v1/input/eje.geojson): cuatro tramos consecutivos de OpenStreetMap (© OpenStreetMap contributors, ODbL), con versiones y contraste enlazados. Se comprobó la continuidad entre nodos compartidos y se cotejó contra el vial 70400002126 de CartoCiudad. Los vértices de CartoCiudad caen a menos de 7 m del eje seleccionado. CartoCiudad omite unos 160 m entre dos segmentos cerca del extremo sur; se conserva el tramo nombrado y conectado de OpenStreetMap para no cortar esa parte del eje. No se confirman aquí nombres, intersecciones ni alineaciones de época.
+- [`area.geojson`](v1/input/area.geojson): polígono de aproximadamente 1 km². Para regenerarlo, cargar el eje en QGIS, reproyectar la **capa** a ETRS89 / UTM 31N (`EPSG:25831`) y aplicar un buffer de 300 m, extremos y uniones redondos, 16 segmentos por cuadrante, sin simplificación. Exportar el polígono como GeoJSON RFC 7946 (WGS84, orden longitud/latitud). Los dos GeoJSON se distribuyen en ese orden, no en metros. Registrar `EPSG:25831` como CRS de cálculo, no como CRS de sus coordenadas.
+
+El Área es revisable. Si se cambia el eje, el radio, el Encargo o la referencia manual, crear una versión nueva. No editar `v1` para ajustar los resultados de una ejecución ya iniciada.
+
+## Preparar una ejecución ciega
+
+Desde la raíz del proyecto, con el paquete sin cambios locales, preparar una carpeta nueva por intento. El siguiente bloque no abre ni importa la [línea base manual](v1/review/linea-base.md):
+
+```sh
+test -z "$(git status --porcelain -- research/FMM)" &&
+run=$(mktemp -d "${TMPDIR:-/tmp}/retropalma-fmm.XXXXXXXX") &&
+mkdir "$run/input" "$run/results" &&
+cp research/FMM/v1/input/encargo.json research/FMM/v1/input/eje.geojson \
+  research/FMM/v1/input/area.geojson "$run/input/" &&
+git rev-parse HEAD > "$run/results/commit.txt" &&
+(cd "$run" && shasum -a 256 input/encargo.json input/eje.geojson input/area.geojson) \
+  > "$run/results/input.sha256" &&
+chmod a-w "$run/input" "$run/input/"* &&
+printf '%s\n' "$run"
+```
+
+1. Registrar en `results/` la fecha, la versión del paquete, proveedor, modelo, herramientas, límites y cualquier aporte manual anterior o durante la ejecución. Partir de un workspace vacío en `results/`. Aplicar los límites de 0A, incluido coste remoto de 0 € por defecto. No reutilizar un catálogo con datos de referencia.
+2. Dar al agente solo los tres archivos de `input/` y acceso a sus herramientas registradas. No montar el checkout ni dar acceso al archivo de revisión, los recortes o el informe de una ejecución anterior. La CLI actual solo crea Encargos del fixture: `encargo.json` es un insumo del piloto, no un comando compatible con `job create --fixture`. No sustituir el Encargo FMM por el fixture para evaluar el modelo.
+3. Cerrar la recogida y guardar el estado, las Propuestas originales y el rastro de adquisición antes de consultar la línea base. Confirmar `(cd "$run" && shasum -a 256 -c results/input.sha256)`. Si hubo exposición de la referencia, marcar la ejecución como no ciega y no usarla para juzgar la calidad del modelo. Si una Fuente aparece por búsqueda independiente, no excluirla: anotar cómo se encontró.
+4. Revisar con la línea base del mismo commit, en un contexto separado. Escribir decisiones, comparación, informe y eventual Snapshot en `results/` sin cambiar `input/`, la línea base ni los resultados originales. Conservar esa carpeta fuera del árbol versionado. Otro intento parte de cero y nunca sobrescribe el anterior.
+
+## Revisión de Propuestas
+
+Registrar ID del Encargo y de la Propuesta, Evidencias citadas y procedencia, capa y sector, fecha y precisión, derechos, justificación, decisión y, si procede, texto corregido e incertidumbre. Una evidencia de contraste no acredita vigencia durante el periodo principal. Una fecha incierta que cruza periodos se conserva como incierta, sin forzarla a una ventana. La revisión no autoriza por sí sola el uso de una Evidencia.
+
+| Decisión | Criterio |
+| --- | --- |
+| `accept` (aceptada sin cambios) | Las Evidencias sostienen la afirmación tal como está, incluida su precisión espacial, temporal y semántica. |
+| `correct` (aceptada con corrección) | Las Evidencias sostienen una afirmación concreta al corregir el texto, la fecha, la ubicación o el grado de certeza. Conservar el original y explicar la corrección. |
+| `reject` (rechazada) | La afirmación está contradicha por Evidencia revisable, confunde el objeto o queda fuera del Encargo. Registrar el motivo. |
+| `unresolvable` (no resoluble) | Faltan pruebas pertinentes, legibles o consultables para decidir. Registrar la pregunta como Hueco de cobertura, no como ausencia del objeto. |
+
+Comparar con las referencias de la línea base por Fuente (deduplicar copias del mismo original), observación, fechas y sector. Anotar coincidencias, omisiones de la muestra, hallazgos nuevos verificables y contradicciones abiertas. Un hallazgo que no figura en la muestra no es por eso un error. Reportar recuentos por decisión y explicar casos representativos, sin imponer un porcentaje de precisión en esta primera ejecución. Registrar cobertura y Huecos por capa, sector y periodo, además de tiempo, llamadas, bytes, costes, limitaciones y riesgos.
+
+## Veredictos de cierre
+
+Emitir los tres por separado, con IDs de Evidencias o pasos y una razón verificable. Si no se ejercitó una dimensión, indicarlo en lugar de darla por aprobada.
+
+| Eje | Veredicto y regla |
+| --- | --- |
+| Validez técnica de Research | **Válida** si se verifican las puertas obligatorias del [PoC, §13](../../docs/specs/phase-0a-research-poc.md#13-invariantes-y-criterios-de-aceptación), usando también las pruebas de 0A para invariantes no ejercitados por el piloto. **No válida** si falla alguna. **No demostrada** si falta verificar alguna. La escasez documental no es un fallo técnico. |
+| Calidad del modelo | **Útil** si aporta hallazgos verificables o prioriza Huecos con trazabilidad sin errores materiales no corregidos. **Requiere corrección** si hay aportes aprovechables pero errores materiales de localización, fecha, inferencia o cita aumentan el trabajo de revisión. **No útil** si no aporta valor verificable dadas las fuentes disponibles. Si no hubo un modelo real, no se preservó la evaluación ciega o escasean las fuentes para juzgarlo, marcar **no evaluable**. Justificar frente a la muestra manual y explicitar el esfuerzo de revisión. |
+| Utilidad documental de FMM para Render | **Suficiente** si observaciones revisadas y con derechos resueltos sostienen una entrada concreta para Render en un sector, periodo y capas explícitos. **Parcial** si hay documentación aprovechable pero faltan verificaciones, cobertura o permisos obtenibles con trabajo manual. **Insuficiente** si no hay base defendible para esa entrada. Indicar una fecha o zona alternativa y por qué. |
+
+Publicar un Snapshot provisional solo si hay Observaciones aptas y revisadas. Cerrar con **continuar** si las puertas técnicas se cumplen y hay una ruta documentada a la prueba audiovisual (otro caso si FMM es insuficiente), **corregir** si falta validar una puerta o subsanar carencias concretas y volver a evaluar, o **detener** si no queda una ruta viable bajo los límites y derechos aprobados. Nombrar el siguiente paso o el motivo de cierre. No elegir aquí el primer vuelo.

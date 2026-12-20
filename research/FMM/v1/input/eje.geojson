@@ -1,0 +1,52 @@
+{
+  "type": "Feature",
+  "id": "fmm-eje-v1",
+  "properties": {
+    "nombre": "Carrer de Francesc Martí i Mora, Palma",
+    "estado": "trazado actual verificado, revisable; no acredita el trazado histórico",
+    "verificado_el": "2026-12-20",
+    "atribucion": "© OpenStreetMap contributors",
+    "licencia": "https://www.openstreetmap.org/copyright",
+    "tramos": [
+      "https://www.openstreetmap.org/way/32620118/history/10",
+      "https://www.openstreetmap.org/way/58881223/history/9",
+      "https://www.openstreetmap.org/way/455148185/history/5",
+      "https://www.openstreetmap.org/way/32620137/history/16"
+    ],
+    "contraste_cartociudad": "https://www.cartociudad.es/geocoder/api/geocoder/find?q=Francesc%20Mart%C3%AD%20i%20Mora%2C%20Palma&outputformat=geojson",
+    "id_cartociudad": "70400002126"
+  },
+  "geometry": {
+    "type": "LineString",
+    "coordinates": [
+      [2.6324144, 39.5866164],
+      [2.6324418, 39.5866001],
+      [2.6325340, 39.5865402],
+      [2.6332884, 39.5860495],
+      [2.6334541, 39.5859431],
+      [2.6335303, 39.5858908],
+      [2.6335729, 39.5858619],
+      [2.6338529, 39.5856758],
+      [2.6345367, 39.5852211],
+      [2.6347249, 39.5850851],
+      [2.6347493, 39.5850683],
+      [2.6348332, 39.5850084],
+      [2.6355656, 39.5844733],
+      [2.6361512, 39.5840554],
+      [2.6366030, 39.5837471],
+      [2.6370637, 39.5834348],
+      [2.6373465, 39.5829959],
+      [2.6376255, 39.5825549],
+      [2.6378862, 39.5821703],
+      [2.6380944, 39.5818393],
+      [2.6385366, 39.5811699],
+      [2.6389237, 39.5805456],
+      [2.6393690, 39.5798675],
+      [2.6397643, 39.5792049],
+      [2.6397904, 39.5791645],
+      [2.6401078, 39.5786727],
+      [2.6401155, 39.5786610],
+      [2.6404624, 39.5781347]
+    ]
+  }
+}

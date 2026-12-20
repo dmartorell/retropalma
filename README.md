@@ -85,6 +85,10 @@ Alternativas sin buscador: `rp job import 1 --file RUTA --authorize` importa un 
 
 Cada búsqueda o adquisición consume una llamada de herramienta, tiempo y bytes recibidos, incluidos metadatos e intentos fallidos. Si se pausa antes de completar la operación, repite el comando con límites ampliados (por ejemplo, `--download-bytes 2000000` en total). Las descargas incompletas se reinician. Si ya consta el resultado y se agotó el presupuesto, continúa con `job resume` y el límite ampliado. El informe Markdown cuenta candidatos por origen y señala contenidos ya catalogados por hash. El snapshot JSON no incorpora candidatos.
 
+### Paquete de evaluación FMM (#9)
+
+El [paquete FMM](research/FMM/README.md) fija el Área de investigación, la entrada del agente y el protocolo de revisión. La línea base se consulta después de cerrar la recogida. El paquete no ejecuta el piloto vivo (#10).
+
 ### Derechos y transferencias
 
 `evidence show foto` muestra sus metadatos y el motivo de la restricción. Una Evidencia `reference_only` no tiene original. Para limitar el uso de una Evidencia ya adquirida, el operador puede marcarla como `private`, `restricted` o `unknown`. La restricción no borra el original local ni los Snapshots anteriores. Impide crear nuevas Propuestas, publicar las existentes o transferir el original, incluso con una autorización previa.

@@ -1,0 +1,15 @@
+{
+  "id": "fmm-v1",
+  "area": "area.geojson",
+  "periodos_inclusivos": {
+    "principal": [1970, 1980],
+    "contraste_anterior": [1965, 1969],
+    "contraste_posterior": [1981, 1985]
+  },
+  "objetivos": [
+    "Busca documentación sobre edificios, solares, viario y usos del suelo dentro del Área de investigación.",
+    "Busca variantes del nombre, cruces y referencias vecinales. El eje actual delimita la búsqueda, no acredita el trazado histórico.",
+    "Mantén las fechas y la precisión de cada Fuente. Separa observaciones puntuales de inferencias de vigencia.",
+    "Justifica las Propuestas con Evidencias trazables. Explicita contradicciones y Huecos de cobertura por capa, sector y periodo. No conviertas la falta de información en ausencia histórica."
+  ]
+}

@@ -95,6 +95,16 @@ class SearchCLI(unittest.TestCase):
         self.assertEqual(job['usage']['download_bytes'], 2)
         self.assertEqual(self.cli('evidence', 'list'), [])
 
+    def test_transfer_grant_does_not_erase_collection_pause(self) -> None:
+        self.cli('evidence', 'import', '--fixture')
+        query = ('job', 'search', '1', '--provider', 'commons', '--public-query', 'Palma')
+        self.assertEqual(self.cli(*query, '--download-bytes', '0')['status'], 'paused_limit')
+        self.cli('job', 'authorize-transfer', '1', 'acta')
+        self.reply.return_value = Response(RESPONSE)
+        job = self.cli(*query, '--download-bytes', '10000')
+        self.assertEqual(job['status'], 'pending')
+        self.assertEqual(job['candidates'][0]['url'], URL)
+
     def test_manual_url_needs_authorization_and_budget_for_this_job(self) -> None:
         self.cli('job', 'import', '1', '--url', URL)
         self.cli('job', 'create', '--fixture')

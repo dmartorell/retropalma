@@ -144,7 +144,8 @@ def collect(db: sqlite3.Connection, workspace: Path, job_id: int, provider: sear
             db.execute('BEGIN IMMEDIATE')
             state = _job_state(db, job_id)
             events = _events(db, job_id)
-            if state != 'pending' and not (state == 'paused_limit' and events[-1].get('collection')):
+            transition: dict[str, Any] = next((e for e in reversed(events) if 'status' in e), {})
+            if state != 'pending' and not (state == 'paused_limit' and transition.get('collection')):
                 raise ValueError(f'No se puede recopilar desde {state}')
             checkpoint = _load_checkpoint(db, job_id, events)
             checkpoint.limits = _updated_limits(checkpoint.limits, limits)

@@ -27,6 +27,26 @@ python3 -m retropalma research --workspace data/agent job status 1
 
 El encargo cubre las parcelas 1 y 2 del sector sintético A entre 1974 y 1978. El backend importa las evidencias, consulta el catálogo y registra dos propuestas pendientes. `status` muestra sus justificaciones, referencias y el historial de transiciones, llamadas y resultados. `waiting_for_review` indica que falta revisión humana. Si el workspace es anterior a los encargos, repite `init` para añadir las tablas sin borrar datos.
 
+### Límites y recuperación de un encargo
+
+`job create` y `job resume` admiten límites enteros no negativos. Valores de 0A: `--remote-cost-micros 0` (microeuros), `--model-calls 30`, `--tool-calls 100`, `--time-seconds 3600`, `--download-bytes 1000000000` y `--replans 3` (replanificaciones consecutivas sin nueva Evidencia). El modelo simulado y la importación local no consumen dinero ni descargan datos.
+
+Ejemplo en un workspace nuevo, con una pausa tras tres herramientas:
+
+```sh
+python3 -m retropalma research --workspace data/limits init
+python3 -m retropalma research --workspace data/limits job create --fixture --tool-calls 3
+python3 -m retropalma research --workspace data/limits job run 1
+python3 -m retropalma research --workspace data/limits job status 1
+python3 -m retropalma research --workspace data/limits job resume 1 --tool-calls 100
+```
+
+`status` muestra límites, consumo, checkpoint y el motivo de `paused_limit`. Los límites son totales, no se reinician al reanudar. Aumenta el límite agotado para continuar. El tiempo cuenta las llamadas al modelo y a herramientas, no las pausas. Se comprueba entre operaciones. `resume` también permite recuperar un encargo `failed` tras corregir el error o uno interrumpido sin proceso activo. Reintenta la herramienta pendiente sin repetir los pasos confirmados.
+
+`job cancel 1` deja el encargo en `cancelled` y conserva el trabajo confirmado. No se puede reanudar. Una herramienta en curso termina su transacción antes de cancelar. Si el modelo aún está respondiendo, se descarta su respuesta. Repite `init` en workspaces anteriores para añadir el almacenamiento de checkpoints.
+
+### Revisión y publicación
+
 Revisa cada propuesta usando el identificador mostrado por `job run`. Las decisiones disponibles son `accept`, `correct`, `reject` y `unresolvable`. Una corrección requiere `--claim` y todas las decisiones requieren `--reason`. Al aceptar o corregir puedes indicar `--confidence` (`documented`, `reconstructed`, `estimated`, `generated`) y `--uncertainty`. Sin valoración explícita, la confianza queda en `null`:
 
 ```sh

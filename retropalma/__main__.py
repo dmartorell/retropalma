@@ -20,9 +20,15 @@ def run(args: argparse.Namespace) -> object:
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA foreign_keys = ON')
         if args.command == 'job':
-            job_id = jobs.create_fixture(db) if args.action == 'create' else args.id
+            limits = {key: vars(args)[key] for key in jobs.DEFAULT_LIMITS
+                      if vars(args).get(key) is not None}
+            job_id = jobs.create_fixture(db, limits=limits) if args.action == 'create' else args.id
             if args.action == 'run':
                 jobs.run(db, workspace, job_id, SimulatedModel())
+            elif args.action == 'resume':
+                jobs.resume(db, workspace, job_id, SimulatedModel(), limits=limits)
+            elif args.action == 'cancel':
+                jobs.cancel(db, job_id)
             return jobs.status(db, job_id)
         if args.command == 'proposal':
             actions: dict[str, reviews.ReviewAction] = {
@@ -50,9 +56,15 @@ def main() -> None:
     commands = research.add_subparsers(dest='command', required=True)
     commands.add_parser('init', help='Inicializar el catálogo local')
     job = commands.add_parser('job').add_subparsers(dest='action', required=True)
-    job.add_parser('create').add_argument('--fixture', action='store_true', required=True)
-    job.add_parser('run').add_argument('id', type=int)
-    job.add_parser('status').add_argument('id', type=int)
+    create = job.add_parser('create')
+    create.add_argument('--fixture', action='store_true', required=True)
+    resume = job.add_parser('resume')
+    resume.add_argument('id', type=int)
+    for command in (create, resume):
+        for key in jobs.DEFAULT_LIMITS:
+            command.add_argument('--' + key.replace('_', '-'), type=int)
+    for action in ('run', 'status', 'cancel'):
+        job.add_parser(action).add_argument('id', type=int)
     proposal = commands.add_parser('proposal').add_subparsers(dest='action', required=True)
     review = proposal.add_parser('review')
     review.add_argument('id')

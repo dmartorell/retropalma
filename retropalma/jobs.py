@@ -1,7 +1,11 @@
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+import fcntl
 import json
 from pathlib import Path
 import sqlite3
-from typing import Any
+from time import monotonic
+from typing import Any, Iterator
 
 from . import catalog
 from .model import ModelProvider, Step, ToolCall
@@ -12,14 +16,47 @@ def _record(db: sqlite3.Connection, job_id: int, **event: object) -> None:
                (job_id, json.dumps(event, ensure_ascii=False)))
 
 
-def create_fixture(db: sqlite3.Connection) -> int:
+DEFAULT_LIMITS = {
+    'remote_cost_micros': 0,
+    'model_calls': 30,
+    'tool_calls': 100,
+    'time_seconds': 3600,
+    'download_bytes': 1_000_000_000,
+    'replans': 3,
+}
+
+
+def _updated_limits(current: dict[str, int], changes: dict[str, int] | None) -> dict[str, int]:
+    for key, value in (changes or {}).items():
+        if key not in DEFAULT_LIMITS or type(value) is not int or value < 0:
+            raise ValueError(f'Límite inválido: {key}={value}')
+    return {**current, **(changes or {})}
+
+
+@dataclass
+class _Checkpoint:
+    limits: dict[str, int] = field(default_factory=DEFAULT_LIMITS.copy)
+    usage: dict[str, float] = field(default_factory=lambda: dict.fromkeys(DEFAULT_LIMITS, 0))
+    pending: dict[str, Any] | None = None
+
+    def save(self, db: sqlite3.Connection, job_id: int) -> None:
+        db.execute('''
+            INSERT INTO job_execution(job_id, limits, usage, pending) VALUES (?, ?, ?, ?)
+            ON CONFLICT(job_id) DO UPDATE SET limits = excluded.limits,
+                usage = excluded.usage, pending = excluded.pending
+        ''', (job_id, json.dumps(self.limits), json.dumps(self.usage), json.dumps(self.pending)))
+
+
+def create_fixture(db: sqlite3.Connection, *, limits: dict[str, int] | None = None) -> int:
+    checkpoint = _Checkpoint(limits=_updated_limits(DEFAULT_LIMITS, limits))
     with db:
         job_id = db.execute('''
             INSERT INTO job(area, year_from, year_to, objective, status)
             VALUES (?, 1974, 1978, ?, 'pending')
         ''', ('Sector sintético A', 'Documentar las construcciones de las parcelas 1 y 2')).lastrowid
         assert job_id is not None
-        _record(db, job_id, status='pending')
+        checkpoint.save(db, job_id)
+        _record(db, job_id, status='pending', limits=checkpoint.limits)
         return job_id
 
 
@@ -29,9 +66,12 @@ def status(db: sqlite3.Connection, job_id: int) -> dict[str, Any]:
         raise ValueError(f'Encargo no encontrado: {job_id}')
     job = dict(row)
     job['period'] = [job.pop('year_from'), job.pop('year_to')]
-    job['events'] = [dict(json.loads(payload), created_at=timestamp) for timestamp, payload
-                     in db.execute('SELECT created_at, payload FROM job_event '
-                                   'WHERE job_id = ? ORDER BY id', (job_id,))]
+    job['events'] = _events(db, job_id)
+    steps = _history(job['events'])
+    checkpoint = _load_checkpoint(db, job_id, job['events'])
+    job['limits'] = checkpoint.limits
+    job['usage'] = checkpoint.usage
+    job['checkpoint'] = {'steps': len(steps), 'pending': checkpoint.pending}
     job['proposals'] = [catalog.show_proposal(db, row[0]) for row in db.execute(
         'SELECT proposal_id FROM job_proposal WHERE job_id = ? ORDER BY rowid', (job_id,))]
     return job
@@ -43,19 +83,70 @@ def record_publication(db: sqlite3.Connection, job_id: int, version: int) -> Non
     _record(db, job_id, status='completed', snapshot_version=version)
 
 
-def _transition(db: sqlite3.Connection, job_id: int, previous: str, target: str) -> None:
+def _events(db: sqlite3.Connection, job_id: int) -> list[dict[str, Any]]:
+    return [dict(json.loads(payload), created_at=timestamp) for timestamp, payload
+            in db.execute('SELECT created_at, payload FROM job_event '
+                          'WHERE job_id = ? ORDER BY id', (job_id,))]
+
+
+def _history(events: list[dict[str, Any]]) -> list[Step]:
+    history = []
+    for index, event in enumerate(events):
+        if 'tool' not in event or event.get('committed') is False:
+            continue
+        if ('committed' not in event and 'error' in event['result']
+                and index + 1 < len(events) and events[index + 1].get('status') == 'failed'):
+            # Older catalogs did not distinguish failed attempts from committed tool results.
+            continue
+        history.append(Step(ToolCall(event['tool'], event['arguments']), event['result']))
+    return history
+
+
+def _load_checkpoint(db: sqlite3.Connection, job_id: int,
+                     events: list[dict[str, Any]]) -> _Checkpoint:
+    row = db.execute('SELECT limits, usage, pending FROM job_execution WHERE job_id = ?',
+                     (job_id,)).fetchone()
+    if row is not None:
+        return _Checkpoint(*(json.loads(value) for value in row))
+    checkpoint = _Checkpoint()
+    checkpoint.usage['tool_calls'] = sum('tool' in event for event in events)
+    checkpoint.usage['model_calls'] = (checkpoint.usage['tool_calls']
+                                       + sum('model_error' in event for event in events))
+    return checkpoint
+
+
+def _job_state(db: sqlite3.Connection, job_id: int) -> str:
+    row = db.execute('SELECT status FROM job WHERE id = ?', (job_id,)).fetchone()
+    if row is None:
+        raise ValueError(f'Encargo no encontrado: {job_id}')
+    return str(row[0])
+
+
+def _set_state(db: sqlite3.Connection, job_id: int, target: str, **detail: object) -> None:
+    db.execute('UPDATE job SET status = ? WHERE id = ?', (target, job_id))
+    _record(db, job_id, status=target, **detail)
+
+
+def cancel(db: sqlite3.Connection, job_id: int) -> None:
     with db:
-        changed = db.execute('UPDATE job SET status = ? WHERE id = ? AND status = ?',
-                             (target, job_id, previous))
-        if not changed.rowcount:
-            raise ValueError(f'El encargo {job_id} no está en estado {previous}')
-        _record(db, job_id, status=target)
+        db.execute('BEGIN IMMEDIATE')
+        state = _job_state(db, job_id)
+        if state not in ('pending', 'running', 'paused_limit', 'failed', 'waiting_for_review'):
+            raise ValueError(f'No se puede cancelar el encargo {job_id} desde {state}')
+        _set_state(db, job_id, 'cancelled', reason='Cancelado por el operador')
+
+
+@dataclass(frozen=True)
+class _Tool:
+    arguments: set[str]
+    download_bytes: int = 0  # All currently registered tools are local.
 
 
 TOOLS = {
-    'import_fixture': set(),
-    'list_evidence': set(),
-    'propose': {'claim', 'justification', 'evidence'},
+    'import_fixture': _Tool(set()),
+    'list_evidence': _Tool(set()),
+    'propose': _Tool({'claim', 'justification', 'evidence'}),
+    'replan': _Tool({'reason'}),
 }
 
 
@@ -66,12 +157,19 @@ def _execute(db: sqlite3.Connection, workspace: Path, job_id: int,
     if call.tool not in permissions:
         return {'error': 'Herramienta no autorizada'}
     args = call.arguments
-    if not isinstance(args, dict) or args.keys() != TOOLS[call.tool]:
+    if not isinstance(args, dict) or args.keys() != TOOLS[call.tool].arguments:
         return {'error': 'Argumentos inválidos'}
     match call.tool:
         case 'import_fixture':
+            before = db.execute('SELECT COUNT(*) FROM evidence').fetchone()[0]
             catalog.import_documents(db, workspace)
-            return {'imported': True}
+            after = db.execute('SELECT COUNT(*) FROM evidence').fetchone()[0]
+            return {'imported': True, 'new_evidence': after - before}
+        case 'replan':
+            reason = args['reason']
+            if not isinstance(reason, str) or not reason.strip():
+                return {'error': 'La replanificación necesita un motivo'}
+            return {'replanned': True}
         case 'list_evidence':
             return {'evidence': catalog.list_evidence(db)}
         case 'propose':
@@ -100,39 +198,185 @@ def _execute(db: sqlite3.Connection, workspace: Path, job_id: int,
             raise ValueError('Herramienta desconocida')
 
 
-def run(db: sqlite3.Connection, workspace: Path, job_id: int, model: ModelProvider,
-        *, permissions: frozenset[str] = frozenset(TOOLS)) -> None:
-    _transition(db, job_id, 'pending', 'running')
-    history: list[Step] = []
-    proposed = False
-    for number in range(1, 31):
-        call = None
+@contextmanager
+def _runner(workspace: Path, job_id: int) -> Iterator[None]:
+    locks = workspace / '.job-locks'
+    locks.mkdir(exist_ok=True)
+    with (locks / str(job_id)).open('a') as lock:
         try:
-            call = model.next_call(tuple(history))
-            if call is None:
-                break
-            with db:
-                try:
-                    json.dumps((call.tool, call.arguments), allow_nan=False)
-                except (TypeError, ValueError, RecursionError):
-                    result: dict[str, object] = {'error': 'Llamada no serializable como JSON'}
-                    tool = call.tool if isinstance(call.tool, str) else None
-                    _record(db, job_id, tool=tool, arguments=None, result=result)
-                else:
-                    result = _execute(db, workspace, job_id, call, number, permissions)
-                    _record(db, job_id, tool=call.tool, arguments=call.arguments, result=result)
-        except Exception as error:
-            if call is None:
-                _record(db, job_id, model_error=str(error))
-            else:
-                _record(db, job_id, tool=call.tool, arguments=call.arguments,
-                        result={'error': str(error)})
-            _transition(db, job_id, 'running', 'failed')
-            raise
-        proposed |= 'proposal_id' in result
-        history.append(Step(call, result))
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError(f'El encargo {job_id} ya se está ejecutando') from None
+        yield  # The OS releases the lock even if the runner exits abruptly.
+
+
+def _pause(db: sqlite3.Connection, job_id: int, checkpoint: _Checkpoint,
+           limit: str, *, requested: int = 0) -> bool:
+    used, maximum = checkpoint.usage[limit], checkpoint.limits[limit]
+    hit = used + requested > maximum if requested else used >= maximum
+    if hit:
+        _set_state(db, job_id, 'paused_limit', limit=limit, used=used, maximum=maximum,
+                   requested=requested, reason=f'Límite de ejecución: {limit}')
+    return hit
+
+
+def _encode_call(call: ToolCall | None) -> dict[str, Any]:
+    if call is None:
+        return {'done': True}
+    try:
+        payload = {'tool': call.tool, 'arguments': call.arguments}
+        json.dumps(payload, allow_nan=False)
+        return payload
+    except (TypeError, ValueError, RecursionError):
+        return {'tool': call.tool if isinstance(call.tool, str) else None,
+                'arguments': None, 'invalid_json': True}
+
+
+def _tool_step(db: sqlite3.Connection, workspace: Path, job_id: int, call: ToolCall,
+               number: int, permissions: frozenset[str], invalid_json: bool) -> dict[str, object]:
+    if invalid_json:
+        return {'error': 'Llamada no serializable como JSON'}
+    db.execute('SAVEPOINT tool_step')
+    try:
+        return _execute(db, workspace, job_id, call, number, permissions)
+    except Exception:
+        db.execute('ROLLBACK TO tool_step')
+        raise
+    finally:
+        db.execute('RELEASE tool_step')
+
+
+def _apply_pending(db: sqlite3.Connection, workspace: Path, job_id: int,
+                   checkpoint: _Checkpoint, history: list[Step],
+                   permissions: frozenset[str]) -> Exception | None:
+    """Commit the tool effect, audit event and checkpoint in the same transaction."""
+    pending = checkpoint.pending
+    assert pending is not None
+    call = ToolCall(pending['tool'], pending['arguments'])
+    spec = TOOLS.get(call.tool) if isinstance(call.tool, str) else None
+    download = spec.download_bytes if spec and call.tool in permissions else 0
+    if download and _pause(db, job_id, checkpoint, 'download_bytes', requested=download):
+        return None
+    if (call.tool == 'replan' and call.tool in permissions
+            and _pause(db, job_id, checkpoint, 'replans', requested=1)):
+        return None
+    start = monotonic()
+    checkpoint.usage['tool_calls'] += 1
+    checkpoint.usage['download_bytes'] += download
+    try:
+        result = _tool_step(db, workspace, job_id, call, len(history) + 1,
+                            permissions, pending.get('invalid_json', False))
+    except Exception as error:
+        _record(db, job_id, tool=call.tool, arguments=call.arguments,
+                result={'error': str(error)}, committed=False)
+        _set_state(db, job_id, 'failed')
+        return error
     else:
-        _record(db, job_id, limit='model_calls')
-        _transition(db, job_id, 'running', 'paused_limit')
-        return
-    _transition(db, job_id, 'running', 'waiting_for_review' if proposed else 'failed')
+        checkpoint.pending = None
+        if result.get('new_evidence'):
+            checkpoint.usage['replans'] = 0
+        if result.get('replanned'):
+            checkpoint.usage['replans'] += 1
+        history.append(Step(call, result))
+        _record(db, job_id, tool=call.tool, arguments=call.arguments, result=result, committed=True)
+        return None
+    finally:
+        checkpoint.usage['time_seconds'] += monotonic() - start
+        checkpoint.save(db, job_id)
+
+
+def _ask_model(db: sqlite3.Connection, job_id: int, model: ModelProvider,
+               checkpoint: _Checkpoint, history: list[Step]) -> None:
+    # The reservation is already durable. Leave SQLite free for cancellation during inference.
+    start = monotonic()
+    error: Exception | None = None
+    try:
+        checkpoint.pending = _encode_call(model.next_call(tuple(history)))
+    except Exception as exc:
+        error = exc
+    checkpoint.usage['time_seconds'] += monotonic() - start
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        if _job_state(db, job_id) != 'running':
+            return
+        checkpoint.save(db, job_id)
+        if error is not None:
+            _record(db, job_id, model_error=str(error))
+            _set_state(db, job_id, 'failed')
+    if error is not None:
+        raise error
+
+
+def _drive(db: sqlite3.Connection, workspace: Path, job_id: int, model: ModelProvider,
+           checkpoint: _Checkpoint, history: list[Step], permissions: frozenset[str],
+           model_cost_micros: int) -> None:
+    while True:
+        error = None
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            if _job_state(db, job_id) != 'running':
+                return
+            if (_pause(db, job_id, checkpoint, 'time_seconds')
+                    or _pause(db, job_id, checkpoint, 'tool_calls', requested=1)
+                    or (checkpoint.usage['download_bytes'] > 0
+                        and _pause(db, job_id, checkpoint, 'download_bytes'))
+                    or (checkpoint.usage['replans'] > 0
+                        and _pause(db, job_id, checkpoint, 'replans'))):
+                return
+            pending = checkpoint.pending
+            if pending is None:
+                if (_pause(db, job_id, checkpoint, 'model_calls', requested=1)
+                        or (model_cost_micros and _pause(db, job_id, checkpoint,
+                                                        'remote_cost_micros',
+                                                        requested=model_cost_micros))):
+                    return
+                checkpoint.usage['model_calls'] += 1
+                checkpoint.usage['remote_cost_micros'] += model_cost_micros
+                checkpoint.save(db, job_id)
+            elif pending.get('done'):
+                proposed = any('proposal_id' in step.result for step in history)
+                checkpoint.pending = None
+                checkpoint.save(db, job_id)
+                _set_state(db, job_id, 'waiting_for_review' if proposed else 'failed')
+                return
+            else:
+                error = _apply_pending(db, workspace, job_id, checkpoint, history, permissions)
+        if error is not None:
+            raise error
+        if pending is None:
+            _ask_model(db, job_id, model, checkpoint, history)
+
+
+def _start(db: sqlite3.Connection, workspace: Path, job_id: int, model: ModelProvider,
+           allowed: tuple[str, ...], limits: dict[str, int] | None,
+           permissions: frozenset[str], model_cost_micros: int) -> None:
+    if type(model_cost_micros) is not int or model_cost_micros < 0:
+        raise ValueError('Coste de modelo inválido')
+    _job_state(db, job_id)
+    with _runner(workspace, job_id):
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            state = _job_state(db, job_id)
+            if state not in allowed:
+                raise ValueError(f'No se puede iniciar el encargo {job_id} desde {state}')
+            events = _events(db, job_id)
+            checkpoint = _load_checkpoint(db, job_id, events)
+            checkpoint.limits = _updated_limits(checkpoint.limits, limits)
+            checkpoint.save(db, job_id)
+            _set_state(db, job_id, 'running', previous=state, limits=checkpoint.limits)
+        _drive(db, workspace, job_id, model, checkpoint, _history(events), permissions,
+               model_cost_micros)
+
+
+def run(db: sqlite3.Connection, workspace: Path, job_id: int, model: ModelProvider,
+        *, permissions: frozenset[str] = frozenset(TOOLS), model_cost_micros: int = 0) -> None:
+    """Run an untouched job. The trusted adapter supplies the cost ceiling per call."""
+    _start(db, workspace, job_id, model, ('pending',), None, permissions, model_cost_micros)
+
+
+def resume(db: sqlite3.Connection, workspace: Path, job_id: int, model: ModelProvider,
+           *, limits: dict[str, int] | None = None, permissions: frozenset[str] = frozenset(TOOLS),
+           model_cost_micros: int = 0) -> None:
+    """Resume a stopped job, or recover a running job whose runner no longer holds the lock."""
+    _start(db, workspace, job_id, model, ('paused_limit', 'failed', 'running'), limits,
+           permissions, model_cost_micros)

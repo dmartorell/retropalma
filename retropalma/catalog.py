@@ -18,6 +18,10 @@ def initialize(workspace: Path) -> None:
                 id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES job(id),
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, payload TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS job_execution (
+                job_id INTEGER PRIMARY KEY REFERENCES job(id),
+                limits TEXT NOT NULL, usage TEXT NOT NULL, pending TEXT
+            );
             CREATE TABLE IF NOT EXISTS source (name TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS evidence (
                 id TEXT PRIMARY KEY, description TEXT NOT NULL,

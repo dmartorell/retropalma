@@ -33,6 +33,34 @@ class CatalogCLI(unittest.TestCase):
         self.assertEqual(self.cli('job', 'status', str(job['id'])), job)
         self.assertEqual(self.cli('evidence', 'list'), [])
 
+    def test_resume_preserves_steps_evidence_and_review_decisions(self) -> None:
+        job = self.cli('job', 'create', '--fixture', '--tool-calls', '3')
+        job_id = str(job['id'])
+        self.assertEqual(job['limits'], {'remote_cost_micros': 0, 'model_calls': 30,
+                                         'tool_calls': 3, 'time_seconds': 3600,
+                                         'download_bytes': 1_000_000_000, 'replans': 3})
+        paused = self.cli('job', 'run', job_id)
+        self.assertEqual(paused['status'], 'paused_limit')
+        self.assertEqual(paused['events'][-1]['limit'], 'tool_calls')
+        self.assertEqual(paused['usage']['model_calls'], 3)
+        self.assertEqual(paused['checkpoint']['steps'], 3)
+        evidence = self.cli('evidence', 'list')
+        proposal = paused['proposals'][0]['id']
+        decision = self.cli('proposal', 'review', proposal, 'accept', '--reason', 'Consta en acta')
+        resumed = self.cli('job', 'resume', job_id, '--tool-calls', '5')
+        self.assertEqual(resumed['status'], 'waiting_for_review')
+        self.assertEqual(resumed['usage']['model_calls'], 5)
+        self.assertEqual(resumed['usage']['remote_cost_micros'], 0)
+        self.assertEqual(resumed['usage']['download_bytes'], 0)
+        self.assertEqual([e['tool'] for e in resumed['events'] if 'tool' in e],
+                         ['import_fixture', 'list_evidence', 'propose', 'propose'])
+        self.assertEqual(self.cli('evidence', 'list'), evidence)
+        self.assertEqual(len(resumed['proposals']), 2)
+        self.assertEqual(resumed['proposals'][0]['decisions'][0]['id'], decision['id'])
+        cancelled = self.cli('job', 'cancel', job_id)
+        self.assertEqual(cancelled['status'], 'cancelled')
+        self.assertEqual(cancelled['proposals'], resumed['proposals'])
+
     def test_simulated_job_produces_audited_proposals_offline(self) -> None:
         job_id = str(self.cli('job', 'create', '--fixture')['id'])
         job = self.cli('job', 'run', job_id)

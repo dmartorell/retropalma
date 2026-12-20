@@ -10,6 +10,14 @@ def initialize(workspace: Path) -> None:
     db = sqlite3.connect(workspace / 'catalog.sqlite3')
     try:
         db.executescript('''
+            CREATE TABLE IF NOT EXISTS job (
+                id INTEGER PRIMARY KEY, area TEXT NOT NULL, year_from INTEGER NOT NULL,
+                year_to INTEGER NOT NULL, objective TEXT NOT NULL, status TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS job_event (
+                id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES job(id),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, payload TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS source (name TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS evidence (
                 id TEXT PRIMARY KEY, description TEXT NOT NULL,
@@ -28,6 +36,10 @@ def initialize(workspace: Path) -> None:
                 id TEXT PRIMARY KEY, claim TEXT NOT NULL, justification TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'pending'
             );
+            CREATE TABLE IF NOT EXISTS job_proposal (
+                job_id INTEGER NOT NULL REFERENCES job(id),
+                proposal_id TEXT PRIMARY KEY REFERENCES proposal(id)
+            );
             CREATE TABLE IF NOT EXISTS proposal_evidence (
                 proposal_id TEXT NOT NULL REFERENCES proposal(id),
                 evidence_id TEXT NOT NULL REFERENCES evidence(id),
@@ -38,33 +50,38 @@ def initialize(workspace: Path) -> None:
         db.close()
 
 
+def import_documents(db: sqlite3.Connection, workspace: Path) -> None:
+    """Import only evidence, within the caller's transaction."""
+    for doc in DOCUMENTS:
+        digest = None
+        if doc.rights == 'cleared' and doc.original is not None:
+            data = doc.original.encode('utf-8')
+            digest = hashlib.sha256(data).hexdigest()
+            blob = workspace / 'blobs' / digest
+            if blob.exists():
+                if blob.read_bytes() != data:
+                    raise ValueError(f'Contenido dañado: {digest}')
+            else:
+                with blob.open('xb') as output:
+                    output.write(data)
+        existing = db.execute('SELECT id FROM evidence WHERE sha256 = ? OR '
+                              '(id = ? AND sha256 IS NULL AND ? IS NULL)',
+                              (digest, doc.id, digest)).fetchone()
+        evidence_id = existing['id'] if existing else doc.id
+        if not existing:
+            db.execute('INSERT INTO evidence VALUES (?, ?, ?, ?, ?, ?, ?)',
+                       (doc.id, doc.description, *(doc.years or (None, None)),
+                        doc.coverage, doc.rights, digest))
+        db.execute('INSERT OR IGNORE INTO source VALUES (?)', (doc.source,))
+        db.execute('''
+            INSERT INTO acquisition(evidence_id, source, url) VALUES (?, ?, ?)
+            ON CONFLICT(evidence_id, source, url) DO NOTHING
+        ''', (evidence_id, doc.source, doc.url))
+
+
 def import_fixture(db: sqlite3.Connection, workspace: Path) -> None:
     with db:
-        for doc in DOCUMENTS:
-            digest = None
-            if doc.rights == 'cleared' and doc.original is not None:
-                data = doc.original.encode('utf-8')
-                digest = hashlib.sha256(data).hexdigest()
-                blob = workspace / 'blobs' / digest
-                if blob.exists():
-                    if blob.read_bytes() != data:
-                        raise ValueError(f'Contenido dañado: {digest}')
-                else:
-                    with blob.open('xb') as output:
-                        output.write(data)
-            existing = db.execute('SELECT id FROM evidence WHERE sha256 = ? OR '
-                                  '(id = ? AND sha256 IS NULL AND ? IS NULL)',
-                                  (digest, doc.id, digest)).fetchone()
-            evidence_id = existing['id'] if existing else doc.id
-            if not existing:
-                db.execute('INSERT INTO evidence VALUES (?, ?, ?, ?, ?, ?, ?)',
-                           (doc.id, doc.description, *(doc.years or (None, None)),
-                            doc.coverage, doc.rights, digest))
-            db.execute('INSERT OR IGNORE INTO source VALUES (?)', (doc.source,))
-            db.execute('''
-                INSERT INTO acquisition(evidence_id, source, url) VALUES (?, ?, ?)
-                ON CONFLICT(evidence_id, source, url) DO NOTHING
-            ''', (evidence_id, doc.source, doc.url))
+        import_documents(db, workspace)
         for proposal_id, claim, reason, references in PROPOSALS:
             db.execute('INSERT INTO proposal(id, claim, justification) VALUES (?, ?, ?) '
                        'ON CONFLICT(id) DO NOTHING', (proposal_id, claim, reason))
@@ -88,12 +105,14 @@ def show_evidence(db: sqlite3.Connection, evidence_id: str) -> dict[str, object]
         SELECT source, url, acquired_at FROM acquisition
         WHERE evidence_id = ? ORDER BY source, url
     ''', (evidence_id,))]
-    item['proposals'] = []
-    for proposal in db.execute('''
-        SELECT p.* FROM proposal p JOIN proposal_evidence pe ON p.id = pe.proposal_id
-        WHERE pe.evidence_id = ? ORDER BY p.id
-    ''', (evidence_id,)):
-        refs = db.execute('SELECT evidence_id FROM proposal_evidence '
-                          'WHERE proposal_id = ? ORDER BY evidence_id', (proposal['id'],))
-        item['proposals'].append({**dict(proposal), 'evidence': [ref[0] for ref in refs]})
+    item['proposals'] = [show_proposal(db, row[0]) for row in db.execute(
+        'SELECT proposal_id FROM proposal_evidence WHERE evidence_id = ? ORDER BY proposal_id',
+        (evidence_id,))]
     return item
+
+
+def show_proposal(db: sqlite3.Connection, proposal_id: str) -> dict[str, object]:
+    proposal = db.execute('SELECT * FROM proposal WHERE id = ?', (proposal_id,)).fetchone()
+    refs = db.execute('SELECT evidence_id FROM proposal_evidence '
+                      'WHERE proposal_id = ? ORDER BY evidence_id', (proposal_id,))
+    return {**dict(proposal), 'evidence': [ref[0] for ref in refs]}

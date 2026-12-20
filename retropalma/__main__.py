@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 import sqlite3
 
-from . import catalog
+from . import catalog, jobs
+from .model import SimulatedModel
 
 
 def run(args: argparse.Namespace) -> object:
@@ -18,6 +19,11 @@ def run(args: argparse.Namespace) -> object:
     with closing(sqlite3.connect(path)) as db:
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA foreign_keys = ON')
+        if args.command == 'job':
+            job_id = jobs.create_fixture(db) if args.action == 'create' else args.id
+            if args.action == 'run':
+                jobs.run(db, workspace, job_id, SimulatedModel())
+            return jobs.status(db, job_id)
         if args.action == 'import':
             catalog.import_fixture(db, workspace)
         if args.action == 'show':
@@ -31,6 +37,10 @@ def main() -> None:
     research.add_argument('--workspace', type=Path, required=True)
     commands = research.add_subparsers(dest='command', required=True)
     commands.add_parser('init', help='Inicializar el catálogo local')
+    job = commands.add_parser('job').add_subparsers(dest='action', required=True)
+    job.add_parser('create').add_argument('--fixture', action='store_true', required=True)
+    job.add_parser('run').add_argument('id', type=int)
+    job.add_parser('status').add_argument('id', type=int)
     actions = commands.add_parser('evidence').add_subparsers(dest='action', required=True)
     actions.add_parser('import').add_argument('--fixture', action='store_true', required=True)
     actions.add_parser('list')

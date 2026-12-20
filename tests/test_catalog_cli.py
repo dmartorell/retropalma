@@ -24,6 +24,37 @@ class CatalogCLI(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_fixture_job_starts_pending(self) -> None:
+        job = self.cli('job', 'create', '--fixture')
+        self.assertEqual(job['status'], 'pending')
+        self.assertEqual(job['period'], [1974, 1978])
+        self.assertEqual(job['area'], 'Sector sintético A')
+        self.assertTrue(job['objective'])
+        self.assertEqual(self.cli('job', 'status', str(job['id'])), job)
+        self.assertEqual(self.cli('evidence', 'list'), [])
+
+    def test_simulated_job_produces_audited_proposals_offline(self) -> None:
+        job_id = str(self.cli('job', 'create', '--fixture')['id'])
+        job = self.cli('job', 'run', job_id)
+        self.assertEqual(job, self.cli('job', 'status', job_id))
+        self.assertEqual(job['status'], 'waiting_for_review')
+        events = job['events']
+        self.assertEqual([e['status'] for e in events if 'status' in e],
+                         ['pending', 'running', 'waiting_for_review'])
+        steps = [e for e in events if 'tool' in e]
+        self.assertEqual([s['tool'] for s in steps],
+                         ['import_fixture', 'list_evidence', 'propose', 'propose'])
+        self.assertEqual(len(steps[1]['result']['evidence']), 4)
+        proposals = job['proposals']
+        self.assertEqual([p['id'] for p in proposals],
+                         [s['result']['proposal_id'] for s in steps[2:]])
+        self.assertEqual([p['evidence'] for p in proposals], [['acta', 'plano'], ['plano']])
+        self.assertEqual(proposals, self.cli('evidence', 'show', 'plano')['proposals'])
+        for step, proposal in zip(steps[2:], proposals):
+            self.assertTrue(proposal['justification'])
+            self.assertEqual(step['arguments']['claim'], proposal['claim'])
+            self.assertEqual(proposal['status'], 'pending')
+
     def test_import_and_inspect_offline(self) -> None:
         self.assertEqual(self.cli('evidence', 'list'), [])
         self.cli('evidence', 'import', '--fixture')

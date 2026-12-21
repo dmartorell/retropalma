@@ -80,6 +80,9 @@ def initialize(workspace: Path) -> None:
                 evidence_id TEXT NOT NULL REFERENCES evidence(id),
                 PRIMARY KEY (proposal_id, evidence_id)
             );
+            CREATE TABLE IF NOT EXISTS visual_proposal (
+                proposal_id TEXT PRIMARY KEY REFERENCES proposal(id), payload TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS review_decision (
                 id INTEGER PRIMARY KEY,
                 proposal_id TEXT NOT NULL REFERENCES proposal(id),
@@ -202,6 +205,11 @@ def show_evidence(db: sqlite3.Connection, evidence_id: str) -> dict[str, object]
 
 
 def show_proposal(db: sqlite3.Connection, proposal_id: str) -> dict[str, object]:
+    from . import visual_access
+    try:
+        visual = visual_access.checked(db, proposal_id)
+    except (ValueError, OSError) as error:
+        return {'id': proposal_id, 'unavailable': str(error)}
     proposal = db.execute('SELECT * FROM proposal WHERE id = ?', (proposal_id,)).fetchone()
     refs = db.execute('SELECT evidence_id FROM proposal_evidence '
                       'WHERE proposal_id = ? ORDER BY evidence_id', (proposal_id,))
@@ -209,5 +217,5 @@ def show_proposal(db: sqlite3.Connection, proposal_id: str) -> dict[str, object]
         SELECT id, action, reason, corrected_claim, confidence, uncertainty, created_at
         FROM review_decision WHERE proposal_id = ? ORDER BY id
     ''', (proposal_id,))
-    return {**dict(proposal), 'evidence': [ref[0] for ref in refs],
+    return {**dict(proposal), **({'visual': visual} if visual else {}), 'evidence': [ref[0] for ref in refs],
             'decisions': [dict(decision) for decision in decisions]}

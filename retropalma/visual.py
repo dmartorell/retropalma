@@ -80,8 +80,8 @@ def assess_visual(original: bytes | None, region: tuple[int, int, int, int] | No
     if nodata is not None and (len(nodata) != 3 or any(type(v) is not int or not 0 <= v <= 255
                                                        for v in nodata)):
         raise ValueError('NoData debe ser un color RGB de 8 bits')
-    metrics = {}
-    report = {
+    metrics: dict = {}
+    report: dict = {
         'version': 'visual/2', 'pillow': pillow_version, 'parameters': PARAMETERS.copy(),
         'sha256': sha256(original).hexdigest() if original is not None else None,
         'region': list(region) if region is not None else None, 'metrics': metrics,

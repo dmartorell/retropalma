@@ -1,6 +1,8 @@
 import sqlite3
 from typing import Literal
 
+from . import visual_access
+
 
 ReviewAction = Literal['accepted', 'corrected', 'rejected', 'unresolvable']
 
@@ -25,6 +27,8 @@ def review(db: sqlite3.Connection, proposal_id: str, action: ReviewAction,
     if proposal is None:
         raise ValueError(f'Propuesta no encontrada: {proposal_id}')
     with db:
+        db.execute('BEGIN IMMEDIATE')
+        visual_access.checked(db, proposal_id)
         decision_id = db.execute('''
             INSERT INTO review_decision(proposal_id, action, reason, corrected_claim,
                                         confidence, uncertainty)

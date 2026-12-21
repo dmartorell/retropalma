@@ -16,8 +16,12 @@ FORMAT = 'image/png'
 
 
 def authorized(item: dict[str, Any], layer: str, grant: dict[str, Any]) -> bool:
+    return documented(item, layer, grant, uses=['local_research'])
+
+
+def documented(item: dict[str, Any], layer: str, grant: dict[str, Any], **scope: object) -> bool:
     expected = dict(job=item['job_id'], candidate=item['id'], provider=item['provider'],
-                    service=item['metadata']['service'], layer=layer, uses=['local_research'])
+                    service=item['metadata']['service'], layer=layer, **scope)
     fields = {'license', 'attribution', 'authority'}
     if grant.keys() != expected.keys() | fields:
         return False

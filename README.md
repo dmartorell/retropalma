@@ -180,6 +180,50 @@ Calibración de `visual/2` con [controles propios](tests/test_visual.py) de 128 
 
 Falsos descartes: la rampa, el detalle tenue y una estructura clara con solo un 37,5 % de cobertura siguen siendo visibles, pero se retienen para revisión. Una textura fina puede parecer ruido. Una máscara que dibuje una silueta sobre un único color válido se considera uniforme. Conviene revisar el original y la máscara antes de descartar esa información.
 
+### Propuestas visuales WMS (#17)
+
+Ejecuta `rp init` también en workspaces anteriores. Usa un Encargo FMM pendiente. Termina primero la recogida de fichas y los `job crop` de #14. Si falta autorización, `rp job crop 1 42 --layer foto2000` conserva solo la referencia y avisa sin GetMap. No se consulta GitHub durante la ejecución. La lectura visual no descarga imágenes ni pesos, no llama al agente textual ni transfiere datos.
+
+Para cada adquisición autorizada, registra una declaración adicional. Ejemplo **ficticio**, no es un permiso para una capa real. Copia `job`, `candidate`, `provider`, `service`, `layer` y `evidence_id` de la adquisición. Documenta los usos adicionales con su propia fuente:
+
+```json
+{
+  "job": 1, "candidate": 42, "provider": "idemallorca", "service": "cim/foto2000",
+  "layer": "foto2000", "evidence_id": "sha256-REEMPLAZAR",
+  "license": "Licencia de prueba", "attribution": "Autor del control",
+  "authority": "Autorización de prueba, apartado 2",
+  "uses": ["analysis", "derivatives", "internal_proposals"]
+}
+```
+
+Se requieren los tres usos para preparar la vista enmascarada, analizar y conservar la interpretación. Añade `publish_data` solo con autorización para publicar los datos revisados. No autoriza a distribuir la imagen. `job visual-rights` sustituye la declaración anterior de ese Candidato, no suma permisos. La última decisión y su historial se conservan en `job status`. El backend valida la correspondencia, no la autenticidad legal. Revocar: `rp job visual-rights 1 42 --revoke 'Fin de vigencia'`. No modifica Snapshots anteriores.
+
+```sh
+rp job visual-rights 1 42 --grant permiso-visual.json
+# Solo controles propios con franjas blancas. Nunca evaluar historia con el simulador.
+rp job run 1 --model visual-simulated
+# Si se pausó por llamadas, ampliar explícitamente el límite total:
+rp job resume 1 --model visual-simulated --model-calls 45
+rp job status 1
+rp job regions 1 42 --region "$REGION" --preview
+```
+
+`--preview` devuelve un PNG RGBA en `png_base64` para inspección local, no modifica el original. La región de 256 × 256 usa la máscara de #20. Se evalúa con #19 antes de inferir. Solo `ready` pasa al modelo, con el exterior en gris. La respuesta señala un píxel local `[x,y]` desde arriba a la izquierda. Suma el origen de `window` para localizarlo en el original. `location` es el centro de la celda en longitud/latitud. El sector es la ventana de cuadrícula, no una parcela confirmada. El modelo solo propone franjas o contornos angulares y su posible interpretación, o se abstiene. La fecha procede de la ficha, nunca se convierte en vigencia. Comprueba en el original el punto, rasgo, interpretación, fecha e incertidumbre antes de usar `proposal review` (abajo).
+
+`job status` actualiza `reports/job-1-visual.md` con avisos y Huecos internos, incluso sin inferencias. Si se cancela durante una llamada se descarta su respuesta. Las pausas se reanudan con el mismo adaptador. `snapshot publish 1 --crs EPSG:4326` requiere al menos una aceptación o corrección publicable. Solo exporta datos y referencias, sin PNG ni decisiones visuales excluidas.
+
+#### Comprobación real fuera de CI (procedimiento, no resultado)
+
+En un workspace separado, usa una adquisición autorizada y los pesos 4B locales de [#21](research/vision-comparison.md), revisión `2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b`. Prepara el entorno y comprueba memoria y disco según ese protocolo. En M1, con la red bloqueada, sustituye el `run` simulado por:
+
+```sh
+sandbox-exec -p '(version 1)(allow default)(deny network*)' env HF_HUB_OFFLINE=1 \
+  "$D/venv/bin/python" -m retropalma research --workspace "$WS" job run 1 \
+  --model visual-local --weights "$PESOS_4B"
+```
+
+Para reanudar usa `job resume` con los mismos argumentos y el límite aprobado. Verifica SHA-256, modelo y revisión, llamadas y coste, puntos frente a la vista, abstenciones, falsas lecturas y exclusiones tras revisión. El adaptador comprueba los pesos antes de cargarlos. No hay sustitución automática si faltan o falla MLX. Los controles de #21 no validan este nuevo prompt ni el piloto. Prueba offline sin pesos: `python3 -m unittest discover -s tests -p test_search.py -k visual`.
+
 ### Paquete de evaluación FMM (#9)
 
 El [paquete FMM](research/FMM/README.md) fija el Área de investigación, la entrada del agente y el protocolo de revisión. La línea base y el [veredicto de 0A (#10)](research/FMM/veredicto-0a.md) son solo para revisión, después de cerrar la recogida.

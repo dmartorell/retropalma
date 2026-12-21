@@ -20,6 +20,22 @@ class ModelProvider(Protocol):
     def next_call(self, history: tuple[Step, ...]) -> ToolCall | None: ...
 
 
+@dataclass(frozen=True)
+class ImageRequest:
+    width: int
+    height: int
+    rgb: bytes
+
+
+class ImageProvider(Protocol):
+    """Optional independent capability. Text providers need not accept pixels."""
+    model: str
+    version: str
+    capabilities: tuple[str, ...]
+
+    def read_image(self, request: ImageRequest) -> ToolCall: ...
+
+
 @runtime_checkable
 class MeteredModel(ModelProvider, Protocol):
     provider: str

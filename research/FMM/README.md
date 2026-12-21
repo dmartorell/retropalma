@@ -46,7 +46,9 @@ rp job search 1 --provider commons --public-query 'Francesc Martí i Mora'
 
 En #10 se ejecutó `rp job run 1 --model local --gguf "$RETROPALMA_GGUF" > results/original.json` sin Evidencias adquiridas. El modelo priorizó un hueco. Conservar SQLite y seguir los pasos 3 y 4 antes de consultar el [veredicto de 0A](veredicto-0a.md).
 
-## Próximo piloto visual (plan de 0A, aún no implementado)
+## Piloto visual (#17, ejecución de campo en #18)
+
+Seguir los pasos de aislamiento y cierre anteriores y el [procedimiento visual](../../README.md#propuestas-visuales-wms-17). Registrar las declaraciones por adquisición, sin reutilizar la del recorte para análisis ni publicación. Ejecutar `job run 1 --model visual-local --weights "$PESOS_4B"` sin red. Nunca usar `visual-simulated` como resultado del piloto. Antes del contraste, congelar SQLite, `job status` y el informe interno `reports/job-1-visual.md`. Contar aparte fichas sin descarga, imágenes sin análisis, regiones descartadas por calidad, abstenciones y Propuestas solo internas. Revisar con `job regions --region … --preview` indicando Encargo y Candidato. Comprobar coordenadas, rasgo visible frente a interpretación, fecha nominal o conflictiva y las cuatro decisiones. No publicar la imagen. Sin inferencia real, marcar la calidad visual como no evaluada. Separar validez técnica, calidad del modelo y utilidad documental para Render.
 
 La [vertical 6](../../docs/specs/phase-0a-research-poc.md#vertical-6--interpretación-visual-revisable) sustituye la recomendación de esperar un expediente textual de 1973. El texto es opcional. Los informes #10 y #13 se conservan como resultados históricos.
 

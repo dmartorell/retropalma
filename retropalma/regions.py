@@ -47,6 +47,7 @@ class _Grid:
                                                 for n in (width, height))
                 or not _numbers(t, 6) or not _numbers(bbox, 4)):
             raise ValueError('Cuadrícula WMS inválida')
+        assert t is not None and bbox is not None
         west, dx, rx, north, ry, dy = t
         assert isinstance(width, int) and isinstance(height, int)
         w, s, e, n = bbox
@@ -68,7 +69,7 @@ class _Grid:
         rings = geometry.get('coordinates')
         if geometry.get('type') != 'Polygon' or not isinstance(rings, list) or not rings:
             raise ValueError('Se requiere el polígono aprobado del Encargo')
-        edges = []
+        edges: list[tuple[Point, Point]] = []
         for ring in rings:
             if (not isinstance(ring, list) or len(ring) < 4 or len(edges) + len(ring) > 4096
                     or ring[0] != ring[-1] or not all(_numbers(p, 2) for p in ring)):

@@ -1,3 +1,4 @@
+import base64
 from contextlib import closing, redirect_stderr, redirect_stdout
 import hashlib
 from io import BytesIO, StringIO
@@ -251,11 +252,11 @@ class SearchCLI(unittest.TestCase):
         with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
             self.cli(*publish, 'EPSG:4326')
 
-    def map_candidate(self, provider: str = 'idemallorca') -> list[str]:
-        service, kind, layer = (('cim/foto1979', 'ImageServer', 'foto1979') if provider == 'idemallorca'
+    def map_candidate(self, provider: str = 'idemallorca', title: str = 'Foto', year: int = 1979) -> list[str]:
+        service, kind, layer = ((f'cim/foto{year}', 'ImageServer', f'foto{year}') if provider == 'idemallorca'
                                 else ('imatges/GOIB_Ortofoto_1977_IB', 'MapServer', '0'))
         directory = json.dumps({'services': [{'name': service, 'type': kind}]}).encode()
-        self.reply.side_effect = [Response(directory), Response(bounds(2)), Response(b'{"title":"Foto"}')]
+        self.reply.side_effect = [Response(directory), Response(bounds(2)), Response(json.dumps({'title': title}).encode())]
         job = self.cli('job', 'search', '2', '--provider', provider)
         candidate = job['candidates'][-1]['id']
         grant = self.workspace / f'{provider}.json'
@@ -274,6 +275,182 @@ class SearchCLI(unittest.TestCase):
             self.assertEqual(ref['rights'], 'reference_only')
             self.assertIsNone(ref['sha256'])
         self.assertEqual(self.http.call_count, 3)
+
+    def visual_crop(self, provider: str, publish: bool) -> str:
+        from PIL import Image
+        image = Image.new('RGB', (1024, 1024), 'gray')
+        for x in range(0, 1024, 64):
+            image.paste('white', (x, 0, x + 20, 1024))
+        data = BytesIO()
+        image.save(data, 'PNG')
+        args = self.map_candidate(provider, 'Foto 1978' if provider == 'idemallorca' else 'Foto')
+        self.reply.side_effect = [Response(capabilities(args[5])), Response(data.getvalue())]
+        item = self.cli(*args)['candidates'][-1]
+        path = Path(args[-1])
+        grant = json.loads(path.read_text())
+        grant.update(evidence_id=item['evidence_id'], uses=['analysis', 'internal_proposals', 'derivatives'])
+        if publish:
+            grant['uses'].append('publish_data')
+        path.write_text(json.dumps(grant))
+        self.cli('job', 'visual-rights', '2', args[3], '--grant', str(path))
+        return args[3]
+
+    def test_visual_review_by_acquisition_and_resume(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input', '--model-calls', '1')
+        self.cli(*self.map_candidate(year=1973)[:6])
+        args = self.map_candidate(year=1975)
+        self.reply.side_effect = [Response(capabilities('foto1975')), Response(png())]
+        self.cli(*args)
+        internal = self.visual_crop('idemallorca', False)
+        public = self.visual_crop('ideib', True)
+        paused = self.cli('job', 'run', '2', '--model', 'visual-simulated')
+        self.assertEqual(paused['status'], 'paused_limit')
+        first, = paused['proposals']
+        self.assertEqual(first['visual']['acquisition']['candidate'], int(internal))
+        self.assertEqual(first['visual']['date']['date_status'], 'conflicting')
+        self.cli('proposal', 'review', first['id'], 'accept', '--reason', 'Solo interno')
+        job = self.cli('job', 'resume', '2', '--model', 'visual-simulated', '--model-calls', '40')
+        self.assertEqual(job['status'], 'waiting_for_review')
+        self.assertEqual(len(job['proposals']), job['usage']['model_calls'])
+        self.assertEqual(sum(p['id'] == first['id'] for p in job['proposals']), 1)
+        self.assertEqual([w['use'] for w in job['warnings']], ['download', 'analysis', 'publish_data'])
+        self.assertEqual(self.http.call_count, 18)
+        self.assertEqual({p['visual']['acquisition']['candidate'] for p in job['proposals']},
+                         {int(internal), int(public)})
+        accepted, rejected, gap, pending, *_ = [p for p in job['proposals']
+                                               if p['visual']['acquisition']['candidate'] == int(public)]
+        region = accepted['visual']['region']
+        inspected = self.cli('job', 'regions', '2', public, '--region', region['id'])
+        self.assertEqual(inspected['region']['window'], region['window'])
+        preview = self.cli('job', 'regions', '2', public, '--region', region['id'], '--preview')
+        self.assertTrue(base64.b64decode(preview['png_base64']).startswith(b'\x89PNG'))
+        self.assertEqual(len(list((self.workspace / 'blobs').iterdir())), 2)
+        self.cli('proposal', 'review', accepted['id'], 'correct', '--reason', 'Contraste', '--claim', 'Franja clara')
+        self.cli('proposal', 'review', rejected['id'], 'reject', '--reason', 'Artefacto')
+        self.cli('proposal', 'review', gap['id'], 'unresolvable', '--reason', 'Duda')
+        snapshot = self.cli('snapshot', 'publish', '2', '--crs', 'EPSG:4326')
+        observation, = snapshot['observations']
+        self.assertEqual(observation['claim'], 'Franja clara')
+        self.assertEqual(observation['visual']['date']['nominal_year'], 1977)
+        self.assertEqual(len(snapshot['decisions']), 1)
+        for excluded in (first, rejected, gap, pending):
+            self.assertNotIn(excluded['id'], json.dumps(snapshot))
+        self.cli('job', 'visual-rights', '2', public, '--revoke', 'Fin del permiso')
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli('snapshot', 'publish', '2', '--crs', 'EPSG:4326')
+
+    def test_visual_uniform_authorized_image_skips_local_model_and_weights(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        args = self.map_candidate()
+        self.reply.side_effect = [Response(capabilities('foto1979')), Response(png())]
+        item = self.cli(*args)['candidates'][0]
+        path = Path(args[-1])
+        grant = json.loads(path.read_text())
+        grant.update(evidence_id=item['evidence_id'], uses=['analysis', 'internal_proposals', 'derivatives'])
+        path.write_text(json.dumps(grant))
+        self.cli('job', 'visual-rights', '2', args[3], '--grant', str(path))
+        job = self.cli('job', 'run', '2', '--model', 'visual-local', '--weights', 'missing')
+        self.assertEqual(job['usage']['model_calls'], 0)
+        self.assertEqual(job['proposals'], [])
+        self.assertIn('uniform_valid_pixels', (self.workspace / job['visual_report']).read_text())
+
+    def test_visual_timeout_defers_tool_without_repeating_inference(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input', '--model-calls', '1')
+        self.visual_crop('idemallorca', True)
+        model = ['--model', 'visual-local', '--weights', str(self.workspace)]
+        with patch('retropalma.vision.monotonic', return_value=0) as clock:
+            def slow_response(request: object) -> str:
+                clock.return_value = 4000
+                return '{"tool":"abstain","arguments":{}}'
+
+            with patch('retropalma.local_vision.LocalVision.generate', side_effect=slow_response) as generate:
+                paused = self.cli('job', 'run', '2', *model)
+                self.assertEqual(paused['status'], 'paused_limit')
+                self.assertEqual(paused['usage']['tool_calls'], 2)
+                resumed = self.cli('job', 'resume', '2', *model, '--time-seconds', '5000')
+                self.assertEqual(generate.call_count, 1)
+                self.assertEqual(resumed['usage']['tool_calls'], 3)
+                self.assertIn('Abstención', str(resumed['gaps']))
+
+    def test_visual_cancellation_discards_in_flight_answer(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        candidate = self.visual_crop('idemallorca', True)
+        path = self.workspace / 'idemallorca.json'
+        grant = json.loads(path.read_text())
+        path.write_text(json.dumps({**grant, 'layer': 'other'}))
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli('job', 'visual-rights', '2', candidate, '--grant', str(path))
+
+        def cancel(request: object) -> str:
+            self.cli('job', 'cancel', '2')
+            return '{"tool":"abstain","arguments":{}}'
+
+        with patch('retropalma.local_vision.LocalVision.generate', side_effect=cancel):
+            job = self.cli('job', 'run', '2', '--model', 'visual-local', '--weights', str(self.workspace))
+        self.assertEqual(job['status'], 'cancelled')
+        self.assertEqual(job['usage']['model_calls'], 1)
+        self.assertEqual(job['gaps'], [])
+        self.assertEqual(job['proposals'], [])
+
+    def test_visual_invalidated_results_on_resume_and_review(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input', '--model-calls', '1')
+        first = self.visual_crop('idemallorca', True)
+        self.visual_crop('ideib', True)
+        paused = self.cli('job', 'run', '2', '--model', 'visual-simulated')
+        original, = paused['proposals']
+        revoked = self.cli('job', 'visual-rights', '2', first, '--revoke', 'Caducado')
+        self.assertIn('revocado', revoked['warnings'][0]['reason'])
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli('proposal', 'review', original['id'], 'accept', '--reason', 'No válido')
+        resumed = self.cli('job', 'resume', '2', '--model', 'visual-simulated', '--model-calls', '2')
+        self.assertIn('unavailable', resumed['proposals'][0])
+        second = resumed['proposals'][1]
+        self.assertEqual(second['evidence'], original['evidence'])
+        blob = self.workspace / 'blobs' / second['visual']['acquisition']['sha256']
+        blob.write_bytes(blob.read_bytes() + b'changed')
+        job = self.cli('job', 'resume', '2', '--model', 'visual-simulated', '--model-calls', '3')
+        self.assertEqual(job['usage']['model_calls'], 2)
+        self.assertIn('SHA-256', str(job['warnings']))
+        self.assertIn('unavailable', job['proposals'][1])
+
+    def test_visual_local_contract_pixels_abstention_and_excluded_point(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        self.visual_crop('idemallorca', True)
+        with patch('retropalma.local_vision.LocalVision.generate') as generate:
+            generate.side_effect = iter([
+                '{"tool":"propose_visual","arguments":{"x":0,"y":0,"feature":"bright_band",'
+                '"interpretation":"linear_pattern","uncertainty":"high"}}',
+                '{"tool":"import_fixture","arguments":{}}', 'not json',
+            ] + ['{"tool":"abstain","arguments":{}}'] * 16)
+            job = self.cli('job', 'run', '2', '--model', 'visual-local', '--weights', str(self.workspace))
+        request = generate.call_args_list[0].args[0]
+        self.assertEqual(len(request.rgb), 256 * 256 * 3)
+        self.assertIn(b'\xff\xff\xff', request.rgb)
+        self.assertEqual(request.rgb[:3], b'\x7f\x7f\x7f')
+        self.assertFalse(job['proposals'])
+        self.assertIn('Píxel excluido', str(job['gaps']))
+        self.assertIn('Abstención', str(job['gaps']))
+        self.assertEqual(len(self.cli('evidence', 'list')), 1)
+
+    def test_visual_gaps_without_permission_do_not_consume_calls(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input', '--model-calls', '0')
+        denied = self.cli(*self.map_candidate()[:6])
+        self.assertEqual(denied['warnings'][0]['use'], 'download')
+        args = self.map_candidate('ideib')
+        self.reply.side_effect = [Response(capabilities('0')), Response(png())]
+        self.cli(*args)
+        job = self.cli('job', 'run', '2', '--model', 'visual-simulated')
+        self.assertEqual(job['status'], 'waiting_for_review')
+        self.assertEqual(job['usage']['model_calls'], 0)
+        self.assertEqual(self.http.call_count, 8)
+        self.assertEqual([w['use'] for w in job['warnings']], ['download', 'analysis'])
+        report = (self.workspace / job['visual_report']).read_text()
+        for warning in job['warnings']:
+            for field in ('candidate', 'layer', 'use', 'reason', 'action'):
+                self.assertIn(str(warning[field]), report)
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli('snapshot', 'publish', '2', '--crs', 'EPSG:4326')
+        self.assertFalse((self.workspace / 'snapshots').exists())
 
     def test_crop_requires_resolved_rights_for_this_job_and_layer(self) -> None:
         self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')

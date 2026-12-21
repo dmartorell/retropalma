@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
-from . import catalog, fmm, jobs
+from . import catalog, fmm, jobs, visual_access
 
 
 ENGINE_VERSION = '0.1.0'
@@ -123,22 +123,36 @@ def _build(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> di
     if scope and crs != 'EPSG:4326':
         raise ValueError('El Área aprobada de FMM usa EPSG:4326, no el CRS de cálculo')
     decisions = _latest_decisions(db, job_id)
-    publishable = [decision for decision in decisions
-                   if decision['action'] in ('accepted', 'corrected', 'unresolvable')]
+    publishable = []
     observations: list[dict[str, Any]] = []
     uncertainties: list[dict[str, str]] = []
     gaps: list[dict[str, str]] = []
     rights: dict[str, str] = {}
     hashes: dict[str, str] = {}
-    for decision in publishable:
+    for decision in decisions:
+        if decision['action'] == 'rejected':
+            continue
         proposal_id = str(decision['proposal_id'])
+        try:
+            visual = visual_access.checked(db, proposal_id, publish=True)
+        except (OSError, ValueError):
+            continue
+        if visual and decision['action'] == 'unresolvable':
+            continue
+        publishable.append(decision)
         references = []
         for (ref,) in db.execute('SELECT evidence_id FROM proposal_evidence '
                                  'WHERE proposal_id = ? ORDER BY evidence_id', (proposal_id,)):
+            if visual:
+                if ref != visual['acquisition']['evidence_id']:
+                    raise ValueError('Referencia visual ajena a la adquisición')
+                references.append(dict(id=ref, rights='restricted:publish_data_only',
+                                       sha256=visual['acquisition']['sha256'], year_from=None, year_to=None))
+                continue
             evidence = catalog.reusable(db, ref)
             if evidence is None or (scope and not fmm.text(db, workspace, job_id, ref)):
                 raise ValueError(f'Evidencia no autorizada: {ref}')
-            references.append(evidence)
+            references.append(dict(evidence))
         if not references:
             raise ValueError(f'Propuesta sin Evidencias: {proposal_id}')
         if decision['action'] == 'unresolvable':
@@ -160,6 +174,7 @@ def _build(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> di
             'evidence': list(intervals),
             'intervals': intervals,
             'confidence': decision['confidence'],
+            **({'visual': visual} if visual else {}),
         })
         if decision['uncertainty']:
             uncertainties.append({'proposal_id': proposal_id,

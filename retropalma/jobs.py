@@ -103,13 +103,27 @@ def status(db: sqlite3.Connection, job_id: int) -> dict[str, Any]:
     job['candidates'] = candidates(db, job_id)
     job['period'] = [job.pop('year_from'), job.pop('year_to')]
     job['events'] = _events(db, job_id)
+    job['warnings'] = [e['warning'] for e in job['events'] if 'warning' in e]
+    if any('visual_model' in e for e in job['events']):
+        from . import visual_access
+        job['warnings'].extend(visual_access.warnings(db, job_id))
+        job['visual_report'] = f'reports/job-{job_id}-visual.md'
+        job['gaps'] = [e['gap'] for e in job['events'] if 'gap' in e]
     steps = _history(job['events'])
     checkpoint = _load_checkpoint(db, job_id, job['events'])
     job['limits'] = checkpoint.limits
     job['usage'] = checkpoint.usage
-    job['checkpoint'] = {'steps': len(steps), 'pending': checkpoint.pending}
+    pending = checkpoint.pending
+    if pending and 'visual_region' in pending:
+        pending = {'visual_region': pending['visual_region']}
+    job['checkpoint'] = {'steps': len(steps), 'pending': pending}
     job['proposals'] = [catalog.show_proposal(db, row[0]) for row in db.execute(
         'SELECT proposal_id FROM job_proposal WHERE job_id = ? ORDER BY rowid', (job_id,))]
+    if 'visual_report' in job:
+        for proposal in job['proposals']:
+            if proposal.get('status') == 'unresolvable':
+                job['gaps'].append(dict(proposal_id=proposal['id'], reason=proposal['decisions'][-1]['reason'],
+                                        action='Buscar otra Evidencia'))
     return job
 
 
@@ -208,6 +222,9 @@ def crop(db: sqlite3.Connection, workspace: Path, job_id: int, candidate_id: int
         raise ValueError('Se requiere una ficha cartográfica del encargo con Área aprobada')
     if not isinstance(grant, dict) or not wms.authorized(item, layer, grant):
         register_reference(db, workspace, job_id, candidate_id)
+        with db:
+            _record(db, job_id, warning=dict(candidate=candidate_id, layer=layer, use='download',
+                    reason='Sin autorización de descarga válida', action='Repetir crop con --authorize y --grant'))
         return
     request = wms.Crop.prepare(item, scope['bbox'], grant)
     collect(db, workspace, job_id, request, limits=limits)
@@ -779,6 +796,8 @@ def _start(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inferenc
             if state not in allowed:
                 raise ValueError(f'No se puede iniciar el encargo {job_id} desde {state}')
             events = _events(db, job_id)
+            if any('visual_model' in e for e in events):
+                raise ValueError('Reanuda con el modelo visual original')
             checkpoint = _load_checkpoint(db, job_id, events)
             checkpoint.limits = _updated_limits(checkpoint.limits, limits)
             checkpoint.save(db, job_id)

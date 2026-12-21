@@ -1,6 +1,6 @@
 # Paquete de evaluación FMM (#9)
 
-La versión `v1` fija el Área de investigación, el Encargo y la referencia del revisor. Los informes del [primer piloto (#10)](veredicto-0a.md) y del [segundo piloto (#13)](veredicto-0a-13.md) son solo para revisión tras congelar los resultados.
+La versión `v1` fija el Área de investigación, el Encargo y la referencia del revisor. Los informes del [primer piloto (#10)](veredicto-0a.md), del [segundo piloto (#13)](veredicto-0a-13.md) y del [piloto visual (#18)](veredicto-0a-18.md) son solo para revisión tras congelar los resultados.
 
 ## Entrada geográfica
 

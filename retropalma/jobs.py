@@ -8,7 +8,7 @@ import sqlite3
 from time import monotonic
 from typing import Any, Iterator
 
-from . import catalog, search
+from . import catalog, maps, search, wms
 from .fixture import Document
 from .model import Inference, MeteredModel, RemoteModel, RemoteRequest, Step, ToolCall
 
@@ -197,12 +197,49 @@ def register_reference(db: sqlite3.Connection, workspace: Path, job_id: int, can
         _record(db, job_id, collection='reference', candidate_id=candidate_id, evidence_id=ref)
 
 
+def crop(db: sqlite3.Connection, workspace: Path, job_id: int, candidate_id: int,
+         layer: str, grant: object, limits: dict[str, int]) -> None:
+    item = next((c for c in candidates(db, job_id) if c['id'] == candidate_id), None)
+    scope = fmm_scope(db, job_id)
+    if not item or item['provider'] not in maps.CATALOGS or not scope or 'bbox' not in scope:
+        raise ValueError('Se requiere una ficha cartográfica del encargo con Área aprobada')
+    if not isinstance(grant, dict) or not wms.authorized(item, layer, grant):
+        register_reference(db, workspace, job_id, candidate_id)
+        return
+    request = wms.Crop.prepare(item, scope['bbox'], grant)
+    collect(db, workspace, job_id, request, limits=limits)
+
+
+def _register_crop(db: sqlite3.Connection, workspace: Path, request: wms.Crop, data: bytes) -> None:
+    candidate_id = request.grant['candidate']
+    row = db.execute('''SELECT c.url, m.payload FROM candidate c JOIN candidate_metadata m
+                        ON c.id = m.candidate_id WHERE c.id = ?''', (candidate_id,)).fetchone()
+    digest = hashlib.sha256(data).hexdigest()
+    previous = db.execute('SELECT id FROM evidence WHERE sha256 = ?', (digest,)).fetchone()
+    evidence_id = previous[0] if previous else f'sha256-{digest}'
+    if previous and not db.execute('SELECT 1 FROM map_crop WHERE evidence_id = ?', (evidence_id,)).fetchone():
+        raise ValueError('El contenido ya existe con otros derechos')
+    doc = Document(evidence_id, 'Recorte WMS, no fotograma original', None,
+                   f"Envolvente EPSG:4326 {request.grid['bbox_xy']}. Cobertura efectiva sin verificar.",
+                   request.name, request.url, 'cleared', data)
+    catalog.import_documents(db, workspace, documents=(doc,))
+    if not previous:
+        db.execute('INSERT INTO evidence_restriction VALUES (?, ?, ?)',
+                   (evidence_id, 'restricted', 'Solo investigación local. Sin transferencia ni publicación.'))
+    payload = dict(grant=request.grant, grid=request.grid, parameters=request.parameters,
+                   url=request.url, record=row['url'], flight=json.loads(row['payload']))
+    db.execute('INSERT INTO map_crop(candidate_id, evidence_id, payload) VALUES (?, ?, ?)',
+               (candidate_id, evidence_id, json.dumps(payload)))
+    db.execute('UPDATE candidate SET evidence_id = ?, reused = ? WHERE id = ?',
+               (evidence_id, previous is not None, candidate_id))
+
+
 def _collection_paused(db: sqlite3.Connection, job_id: int, checkpoint: _Checkpoint) -> bool:
     return any(_pause(db, job_id, checkpoint, key, collection=True)
                for key in ('tool_calls', 'time_seconds', 'download_bytes'))
 
 
-def collect(db: sqlite3.Connection, workspace: Path, job_id: int, provider: search.SearchProvider,
+def collect(db: sqlite3.Connection, workspace: Path, job_id: int, provider: search.SearchProvider | wms.Crop,
             *, public_query: str | None = None, authorized_candidate: int | None = None,
             limits: dict[str, int] | None = None) -> None:
     """Operator only. No model arguments, history or catalog content leave the workspace."""
@@ -217,7 +254,20 @@ def collect(db: sqlite3.Connection, workspace: Path, job_id: int, provider: sear
             checkpoint = _load_checkpoint(db, job_id, events)
             checkpoint.limits = _updated_limits(checkpoint.limits, limits)
             row = None
-            if authorized_candidate is not None and public_query is None:
+            request: dict[str, Any]
+            if isinstance(provider, wms.Crop):
+                candidate_id = provider.grant['candidate']
+                saved = db.execute('SELECT payload FROM map_crop WHERE candidate_id = ?', (candidate_id,)).fetchone()
+                if saved:
+                    if json.loads(saved[0])['grant'] != provider.grant:
+                        raise ValueError('Ya existe un recorte con otra capa o autorización para este candidato')
+                    if state == 'paused_limit' and limits:
+                        checkpoint.save(db, job_id)
+                        if not _collection_paused(db, job_id, checkpoint):
+                            _set_state(db, job_id, 'pending')
+                    return
+                request = dict(candidate_id=candidate_id, grant=provider.grant, url=provider.url)
+            elif authorized_candidate is not None and public_query is None:
                 row = db.execute('''SELECT * FROM candidate WHERE job_id = ? AND id = ?
                                     AND provider = ? AND evidence_id IS NULL''',
                                  (job_id, authorized_candidate, provider.name)).fetchone()
@@ -242,7 +292,9 @@ def collect(db: sqlite3.Connection, workspace: Path, job_id: int, provider: sear
                                 lambda: _job_state(db, job_id) == 'cancelled')
         error: Exception | None = None
         try:
-            if row is not None:
+            if isinstance(provider, wms.Crop):
+                data = provider.download(fetch)
+            elif row is not None:
                 results = [search.Candidate(row['title'], url)]
                 data = fetch(url)
             else:
@@ -256,9 +308,11 @@ def collect(db: sqlite3.Connection, workspace: Path, job_id: int, provider: sear
         with db:
             db.execute('BEGIN IMMEDIATE')
             usage['download_bytes'] += fetch.received
-            usage['time_seconds'] += monotonic() - start
+            elapsed = monotonic() - start
+            usage['time_seconds'] += elapsed
             checkpoint.save(db, job_id)
-            audit = dict(provider=provider.name, received=fetch.received, http_calls=fetch.calls, **request)
+            audit = dict(provider=provider.name, received=fetch.received, http_calls=fetch.calls,
+                         time_seconds=elapsed, **request)
             if _job_state(db, job_id) == 'cancelled':
                 _record(db, job_id, collection='cancelled', **audit)
                 return
@@ -269,9 +323,13 @@ def collect(db: sqlite3.Connection, workspace: Path, job_id: int, provider: sear
             if not error:
                 try:
                     db.execute('SAVEPOINT collect')
-                    for item in results:
-                        _register(db, workspace, job_id, provider.name, item,
-                                  row['origin'] if row else 'automatic', data)
+                    if isinstance(provider, wms.Crop):
+                        assert data is not None
+                        _register_crop(db, workspace, provider, data)
+                    else:
+                        for item in results:
+                            _register(db, workspace, job_id, provider.name, item,
+                                      row['origin'] if row else 'automatic', data)
                 except (ValueError, OSError, sqlite3.Error) as exc:
                     db.execute('ROLLBACK TO collect')
                     error = exc

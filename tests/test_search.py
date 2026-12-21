@@ -68,9 +68,26 @@ def bounds(west: int) -> bytes:
         </Layer></Capability></WMS_Capabilities>'''.encode()
 
 
+def capabilities(layer: str) -> bytes:
+    return f'''<WMS_Capabilities xmlns="http://www.opengis.net/wms" version="1.3.0">
+        <Service><MaxWidth>4096</MaxWidth><MaxHeight>4096</MaxHeight></Service>
+        <Capability><Request><GetMap><Format>image/png</Format></GetMap></Request>
+        <Layer><CRS>EPSG:4326</CRS><Layer><Name>{layer}</Name></Layer></Layer>
+        </Capability></WMS_Capabilities>'''.encode()
+
+
+def png(size: int = 1024) -> bytes:
+    from PIL import Image
+    data = BytesIO()
+    Image.new('RGB', (size, size)).save(data, 'PNG')
+    return data.getvalue()
+
+
 class Response(BytesIO):
+    def getheader(self, key: str) -> str:
+        return 'image/png' if self.getvalue().startswith(b'\x89PNG') else 'text/xml'
     status = 200
-    length = None
+    length: int | None = None
 
 
 class SearchCLI(unittest.TestCase):
@@ -90,6 +107,143 @@ class SearchCLI(unittest.TestCase):
         with patch.object(sys, 'argv', argv), redirect_stdout(StringIO()) as output:
             __main__.main()
         return json.loads(output.getvalue())
+
+    def map_candidate(self, provider: str = 'idemallorca') -> list[str]:
+        service, kind, layer = (('cim/foto1979', 'ImageServer', 'foto1979') if provider == 'idemallorca'
+                                else ('imatges/GOIB_Ortofoto_1977_IB', 'MapServer', '0'))
+        directory = json.dumps({'services': [{'name': service, 'type': kind}]}).encode()
+        self.reply.side_effect = [Response(directory), Response(bounds(2)), Response(b'{"title":"Foto"}')]
+        job = self.cli('job', 'search', '2', '--provider', provider)
+        candidate = job['candidates'][-1]['id']
+        grant = self.workspace / f'{provider}.json'
+        grant.write_text(json.dumps({'job': 2, 'candidate': candidate, 'provider': provider,
+                                     'service': service, 'layer': layer, 'license': 'Contrato 123',
+                                     'attribution': 'Archivo', 'authority': 'Permiso firmado 123',
+                                     'uses': ['local_research']}))
+        return ['job', 'crop', '2', str(candidate), '--layer', layer, '--authorize', '--grant', str(grant)]
+
+    def test_crop_flag_alone_keeps_only_a_reference(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        args = self.map_candidate()
+        for command in (args[:-2], args[:6] + args[7:]):
+            job = self.cli(*command)
+            ref = self.cli('evidence', 'show', job['candidates'][0]['evidence_id'])
+            self.assertEqual(ref['rights'], 'reference_only')
+            self.assertIsNone(ref['sha256'])
+        self.assertEqual(self.http.call_count, 3)
+
+    def test_crop_requires_resolved_rights_for_this_job_and_layer(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        args = self.map_candidate()
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli(*args[:2], '3', *args[3:])
+        path = Path(args[-1])
+        grant = json.loads(path.read_text())
+        for change in ({'license': 'unknown'}, {'authority': ''}, {'layer': 'other'},
+                       {'uses': ['publication']}, {'candidate': 2}, {'job': 3}):
+            path.write_text(json.dumps({**grant, **change}))
+            self.reply.side_effect = [Response(b'<not-authorized/>')]
+            job = self.cli(*args)
+            self.assertTrue(job['candidates'][0]['evidence_id'].startswith('reference-'))
+        self.assertEqual(self.http.call_count, 3)
+
+    def test_cancel_between_capabilities_and_image_never_sends_getmap(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        args = self.map_candidate()
+
+        def cancel() -> Response:
+            self.cli('job', 'cancel', '2')
+            return Response(capabilities('foto1979'))
+
+        self.reply.side_effect = cancel
+        job = self.cli(*args)
+        self.assertEqual(job['status'], 'cancelled')
+        self.assertEqual(job['events'][-1]['http_calls'], 1)
+        self.assertEqual(self.cli('evidence', 'list'), [])
+
+    def test_two_flights_share_grid_and_blob_but_not_provenance(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        image = png()
+        for provider, host, layer in [('idemallorca', 'ide.conselldemallorca.net', 'foto1979'),
+                                      ('ideib', 'ideib.caib.es', '0')]:
+            args = self.map_candidate(provider)
+            self.cli('job', 'reference', '2', args[3])
+            self.reply.side_effect = [Response(capabilities(layer)), Response(image)]
+            job = self.cli(*args)
+            self.assertEqual(self.http.call_args.args[0], host)
+            path = self.http.return_value.request.call_args.args[1]
+            query = parse_qs(urlsplit(path).query)
+            self.assertEqual(query['REQUEST'], ['GetMap'])
+            self.assertEqual(query['LAYERS'], [layer])
+            self.assertEqual(query['BBOX'], ['39.5754321,2.6289226,39.5893181,2.6439548'])
+            self.assertEqual(query['CRS'], ['EPSG:4326'])
+            self.assertEqual(query['WIDTH'], ['1024'])
+            self.assertEqual(query['HEIGHT'], ['1024'])
+            self.assertEqual(job, self.cli(*args))
+        first, second = job['candidates']
+        self.assertEqual(first['evidence_id'], second['evidence_id'])
+        evidence = self.cli('evidence', 'show', first['evidence_id'])
+        self.assertEqual(evidence['rights'], 'restricted')
+        self.assertEqual([c['flight']['nominal_year'] for c in evidence['crops']], [1979, 1977])
+        self.assertEqual(evidence['crops'][0]['grid'], evidence['crops'][1]['grid'])
+        self.assertEqual(evidence['crops'][0]['grant']['authority'], 'Permiso firmado 123')
+        self.assertEqual(len(evidence['acquisitions']), 2)
+        self.assertEqual((self.workspace / 'blobs' / evidence['sha256']).read_bytes(), image)
+        self.assertEqual(job['proposals'], [])
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli('job', 'authorize-transfer', '2', first['evidence_id'])
+
+    def test_incompatible_layer_never_requests_map(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        args = self.map_candidate()
+        caps = capabilities('foto1979')
+        for old, new in [(b'foto1979', b'other'), (b'4096', b'512'), (b'4326', b'3857'),
+                         (b'image/png', b'image/jpeg'), (b'1.3.0', b'1.1.1'),
+                         (b'<Layer>', b'<Layer noSubsets="1">')]:
+            self.reply.side_effect = [Response(caps.replace(old, new))]
+            with self.subTest(old=old), self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+                self.cli(*args)
+            failure = self.cli('job', 'status', '2')['events'][-1]
+            self.assertEqual((failure['collection'], failure['http_calls']), ('failed', 1))
+        self.assertEqual(self.cli('evidence', 'list'), [])
+
+    def test_bad_maps_are_audited_not_catalogued(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        args = self.map_candidate()
+        image = png()
+        redirect = Response(b'')
+        redirect.status = 302
+        incomplete = Response(image)
+        incomplete.length = len(image) + 1
+        for response in [redirect, incomplete, Response(b'<ServiceException/>'), Response(png(32)),
+                         Response(image[:-1]), Response(image[:100]), Response(image[:-12])]:
+            self.reply.side_effect = [Response(capabilities('foto1979')), response]
+            with self.subTest(size=len(response.getvalue())), self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+                self.cli(*args)
+            event = self.cli('job', 'status', '2')['events'][-1]
+            self.assertEqual((event['collection'], event['http_calls']), ('failed', 2))
+            self.assertIn('error', event)
+        self.assertEqual(self.cli('evidence', 'list'), [])
+        self.assertEqual(list((self.workspace / 'blobs').iterdir()), [])
+
+    def test_crop_resumes_once_after_byte_limit(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        args = self.map_candidate()
+        used = self.cli('job', 'status', '2')['usage']['download_bytes']
+        caps = capabilities('foto1979')
+        self.reply.side_effect = [Response(caps), Response(caps), Response(png())]
+        paused = self.cli(*args, '--download-bytes', str(used + len(caps)))
+        self.assertEqual(paused['status'], 'paused_limit')
+        self.assertEqual(paused['events'][-1]['http_calls'], 1)
+        resumed = self.cli(*args, '--download-bytes', '1000000', '--tool-calls', '3')
+        self.assertEqual(resumed['status'], 'paused_limit')
+        self.assertIsNotNone(resumed['candidates'][0]['evidence_id'])
+        job = self.cli(*args, '--tool-calls', '4')
+        self.assertEqual(job['status'], 'pending')
+        self.assertEqual(job['usage']['tool_calls'], 3)
+        self.assertEqual(job['usage']['remote_cost_micros'], 0)
+        self.assertEqual(self.http.call_count, 6)
 
     def test_map_search_preserves_conflicting_dates_without_acquiring(self) -> None:
         self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')

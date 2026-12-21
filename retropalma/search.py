@@ -45,7 +45,7 @@ class Download:
             raise LimitReached('time_seconds')
         return min(15, seconds)
 
-    def __call__(self, url: str) -> bytes:
+    def __call__(self, url: str, *, content_type: str | None = None) -> bytes:
         parts = urlsplit(url)
         if parts.scheme != 'https' or not parts.hostname or parts.netloc != parts.hostname:
             raise ValueError('Destino HTTPS inválido')
@@ -60,6 +60,10 @@ class Download:
             with connection.getresponse() as response:
                 if response.status != 200:
                     raise ValueError(f'Descarga rechazada: HTTP {response.status}')
+                if content_type:
+                    mime = (response.getheader('Content-Type') or '').split(';')[0].strip().lower()
+                    if mime != content_type:
+                        raise ValueError(f'Formato HTTP inesperado: {mime}')
                 length = response.length
                 if length is not None and length > self.remaining:
                     raise LimitReached('download_bytes')

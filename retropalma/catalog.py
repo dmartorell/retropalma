@@ -1,4 +1,5 @@
 import hashlib
+import json
 from pathlib import Path
 import sqlite3
 
@@ -60,6 +61,11 @@ def initialize(workspace: Path) -> None:
                 source TEXT NOT NULL REFERENCES source(name), url TEXT NOT NULL,
                 acquired_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (evidence_id, source, url)
+            );
+            CREATE TABLE IF NOT EXISTS map_crop (
+                candidate_id INTEGER PRIMARY KEY REFERENCES candidate(id),
+                evidence_id TEXT NOT NULL REFERENCES evidence(id),
+                acquired_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, payload TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS proposal (
                 id TEXT PRIMARY KEY, claim TEXT NOT NULL, justification TEXT NOT NULL,
@@ -185,6 +191,10 @@ def show_evidence(db: sqlite3.Connection, evidence_id: str) -> dict[str, object]
         SELECT source, url, acquired_at FROM acquisition
         WHERE evidence_id = ? ORDER BY source, url
     ''', (evidence_id,))]
+    crops = [dict(json.loads(c['payload']), acquired_at=c['acquired_at']) for c in db.execute(
+        'SELECT * FROM map_crop WHERE evidence_id = ? ORDER BY candidate_id', (evidence_id,))]
+    if crops:
+        item['crops'] = crops
     item['proposals'] = [show_proposal(db, row[0]) for row in db.execute(
         'SELECT proposal_id FROM proposal_evidence WHERE evidence_id = ? ORDER BY proposal_id',
         (evidence_id,))]

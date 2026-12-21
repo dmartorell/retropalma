@@ -46,6 +46,9 @@ def run(args: argparse.Namespace) -> object:
                 jobs.collect(db, workspace, job_id, provider, public_query=query, limits=limits)
             elif args.action == 'reference':
                 jobs.register_reference(db, workspace, job_id, args.candidate)
+            elif args.action == 'crop':
+                grant = json.loads(args.grant.read_text()) if args.grant and args.authorize else None
+                jobs.crop(db, workspace, job_id, args.candidate, args.layer, grant, limits)
             elif args.action == 'acquire':
                 jobs.collect(db, workspace, job_id, search.Commons(), authorized_candidate=args.candidate,
                              limits=limits)
@@ -123,7 +126,13 @@ def main() -> None:
     acquire.add_argument('id', type=int)
     acquire.add_argument('candidate', type=int)
     acquire.add_argument('--authorize', action='store_true', required=True)
-    for command in (create, resume, find, acquire):
+    crop = job.add_parser('crop')
+    crop.add_argument('id', type=int)
+    crop.add_argument('candidate', type=int)
+    crop.add_argument('--layer', required=True)
+    crop.add_argument('--authorize', action='store_true')
+    crop.add_argument('--grant', type=Path)
+    for command in (create, resume, find, acquire, crop):
         for key in jobs.DEFAULT_LIMITS:
             command.add_argument('--' + key.replace('_', '-'), type=int)
     authorize = job.add_parser('authorize-transfer')

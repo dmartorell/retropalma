@@ -44,7 +44,7 @@ Instalación probada en macOS ARM64 con Python 3.13 y `uv`. Los pesos y el entor
 D=$(mktemp -d)
 uv venv "$D/venv" --python 3.13
 uv pip install --python "$D/venv/bin/python" --only-binary llama-cpp-python \
-  --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/metal llama-cpp-python==0.3.38
+  --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/metal llama-cpp-python==0.3.38 Pillow
 export RETROPALMA_GGUF="$D/model.gguf"
 curl -fsSL https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf -o "$RETROPALMA_GGUF"
 rp() { "$D/venv/bin/python" -m retropalma research --workspace "$D/ws" "$@"; }
@@ -119,6 +119,32 @@ Se eligieron los dos primeros por sus directorios estructurados, envolventes WMS
 
 En el workspace independiente `check11.uP0Q1SxY`, IDEmallorca devolvió dos candidatos (1968 y 1973, 5 peticiones, 13.048 bytes). IDEIB devolvió uno (3 peticiones, 15.525 bytes): año nominal 1984, descripción con 1989–90, sin periodo asignado. `job reference 1 3` produjo una referencia `reference_only` con fecha y hash nulos. Total: 2 herramientas, 8 peticiones, 28.573 bytes de metadatos, 4,326 s activos, 0 €, ningún original ni llamada al modelo. Son resultados de servicios vivos, no expectativas de las pruebas offline.
 
+### Recortes WMS del Área aprobada (#14)
+
+En otro workspace, sigue la búsqueda cartográfica anterior. Vuelve a ejecutar `rp init` en catálogos existentes para añadir `map_crop`. Solo la adquisición de recortes y sus pruebas necesitan Pillow (`python3 -m pip install Pillow` en el entorno activo). No se descargan mosaicos ni se sigue ninguna URL indicada por una ficha o respuesta WMS.
+
+El operador debe comprobar los derechos de **esa capa** antes de adquirirla. La ficha pública no basta. Conserva fuera del repositorio un JSON con estos campos exactos. Ejemplo ficticio, no es una autorización real:
+
+```json
+{
+  "job": 1, "candidate": 42, "provider": "idemallorca",
+  "service": "cim/foto2000", "layer": "foto2000",
+  "license": "Contrato de investigación 123, cláusula 4",
+  "attribution": "Archivo de ejemplo", "authority": "Permiso firmado 123, expediente local",
+  "uses": ["local_research"]
+}
+```
+
+Usa los IDs de `job status`, el `service` de la ficha y el `Name` de la capa en `GetCapabilities`, no el título. Con permiso documentado, ejecuta `rp job crop 1 42 --layer foto2000 --grant permiso.json --authorize`. El backend comprueba la correspondencia y registra la declaración antes de contactar al servicio. No autentica documentos legales. Sin ambos requisitos o con campos incompletos, solo registra `reference_only`, sin pedir imagen. Una referencia previa se conserva aparte. El nuevo `evidence_id` apunta al recorte `restricted`: solo investigación local, sin transferencia, publicación ni Observaciones automáticas.
+
+`rp evidence show ID_EVIDENCIA` devuelve `crops` por Candidato con fecha UTC, ficha, vuelo nominal y discrepancias, permiso, URL, parámetros y cuadrícula. Se guarda el PNG recibido sin modificar en `blobs/SHA256`. Es una representación WMS, no el fotograma original. La envolvente rectangular incluye terreno exterior al polígono. Se envía en EPSG:4326, orden WMS 1.3.0 sur, oeste, norte, este. `bbox_xy` usa oeste, sur, este, norte. `transform` sigue el orden GDAL (esquina superior izquierda, pasos de columna y fila, norte arriba). Los pasos en grados por píxel corresponden a la salida de 1024 × 1024, no a la resolución nativa, desconocida. No se recorta de nuevo ni se cambia de CRS si el servicio no admite la cuadrícula. Una zona en blanco o sin cobertura no demuestra ausencia histórica.
+
+Cada intento consume una herramienta y hasta dos llamadas HTTP a coste remoto cero. Consulta `job status` para ver bytes, tiempos y errores. Tras `paused_limit`, repite el mismo comando ampliando el límite indicado, por ejemplo `--download-bytes 1000000`. Una adquisición confirmada no se repite. Se admite una capa por Candidato. `rp job cancel 1` detiene la recogida.
+
+#### Comprobación fuera de CI (21-12-2026 UTC)
+
+En `check14.tiO4oqaN`, independiente de #13, las dos búsquedas consumieron 28.573 bytes en 4,461 s y encontraron tres fichas. Se verificaron aparte las capacidades WMS 1.3.0 de las capas `foto1968` y `foto1973` de IDEmallorca y `0` del servicio `GOIB_Ortofoto_1984_IB` de IDEIB. Las tres anunciaron PNG y EPSG:4326. IDEIB declaró máximos de 4096 × 4096 e IDEmallorca no declaró máximos. Sin autorización documentada, se bloqueó la adquisición: cero `GetMap` reales. La aceptación efectiva del tamaño y la cobertura quedan sin comprobar.
+
 ### Paquete de evaluación FMM (#9)
 
 El [paquete FMM](research/FMM/README.md) fija el Área de investigación, la entrada del agente y el protocolo de revisión. La línea base y el [veredicto de 0A (#10)](research/FMM/veredicto-0a.md) son solo para revisión, después de cerrar la recogida.
@@ -167,7 +193,7 @@ python3 -m retropalma research --workspace data/agent snapshot publish 1 --crs E
 
 Cada publicación crea una versión JSON nueva en `snapshots/` y un informe trazable en `reports/`. Las versiones anteriores no se sobrescriben. `job status` conserva la propuesta original y todas sus decisiones. Solo cuenta la última: `accept` y `correct` producen observaciones, `unresolvable` registra un hueco y `reject` excluye la propuesta. Las pendientes tampoco se publican. Repite `init` en workspaces anteriores para añadir las tablas de revisión y publicación.
 
-Pruebas offline en espacios de trabajo temporales:
+Pruebas offline en espacios de trabajo temporales (instalar Pillow previamente para el contrato WMS):
 
 ```sh
 python3 -m unittest discover -s tests -v

@@ -121,7 +121,7 @@ En el workspace independiente `check11.uP0Q1SxY`, IDEmallorca devolvió dos cand
 
 ### Recortes WMS del Área aprobada (#14)
 
-En otro workspace, sigue la búsqueda cartográfica anterior. Vuelve a ejecutar `rp init` en catálogos existentes para añadir `map_crop`. Solo la adquisición de recortes y sus pruebas necesitan Pillow (`python3 -m pip install Pillow` en el entorno activo). No se descargan mosaicos ni se sigue ninguna URL indicada por una ficha o respuesta WMS.
+En otro workspace, sigue la búsqueda cartográfica anterior. Vuelve a ejecutar `rp init` en catálogos existentes para añadir `map_crop`. La adquisición de recortes, la evaluación visual y sus pruebas necesitan Pillow (`python3 -m pip install Pillow` en el entorno activo). No se descargan mosaicos ni se sigue ninguna URL indicada por una ficha o respuesta WMS.
 
 El operador debe comprobar los derechos de **esa capa** antes de adquirirla. La ficha pública no basta. Conserva fuera del repositorio un JSON con estos campos exactos. Ejemplo ficticio, no es una autorización real:
 
@@ -144,6 +144,26 @@ Cada intento consume una herramienta y hasta dos llamadas HTTP a coste remoto ce
 #### Comprobación fuera de CI (21-12-2026 UTC)
 
 En `check14.tiO4oqaN`, independiente de #13, las dos búsquedas consumieron 28.573 bytes en 4,461 s y encontraron tres fichas. Se verificaron aparte las capacidades WMS 1.3.0 de las capas `foto1968` y `foto1973` de IDEmallorca y `0` del servicio `GOIB_Ortofoto_1984_IB` de IDEIB. Las tres anunciaron PNG y EPSG:4326. IDEIB declaró máximos de 4096 × 4096 e IDEmallorca no declaró máximos. Sin autorización documentada, se bloqueó la adquisición: cero `GetMap` reales. La aceptación efectiva del tamaño y la cobertura quedan sin comprobar.
+
+### Evaluación visual local (#19)
+
+```python
+from retropalma.visual import assess_visual
+
+report = assess_visual(original, region=(0, 0, 512, 512))  # original: bytes PNG o JPEG
+```
+
+Omite `region` para evaluar la imagen completa. Coordenadas en píxeles del archivo sin rotación EXIF, desde arriba a la izquierda, con derecha e inferior excluidas. Solo para contenido autorizado para inspección local. No escribe derivados ni modifica el original. El informe registra SHA-256 de los bytes completos, región, versión, parámetros, transformaciones en memoria y regla de máscara reproducible. Se excluye alfa cero y, únicamente si la Fuente lo declara, un color exacto `nodata=(r, g, b)`. No se cuentan saltos a través de píxeles excluidos.
+
+Solo `ready` permite intentar lectura (`attempt_reading`), nunca concede permiso de uso. `review` requiere revisión manual. `uninterpretable` bloquea la lectura por datos ausentes, error de decodificación, máscara vacía o igualdad exacta de todos los canales RGBA válidos. `reasons` permite registrar el motivo en #17. Ningún estado acredita veracidad ni ausencia de construcciones.
+
+Calibración de `visual/1` con [controles propios](tests/test_visual.py) de 128 × 128 y su cuadrante superior izquierdo, sin la reserva de #21. Mediciones en imagen completa con Pillow 12.1.1:
+
+- El rectángulo claro tiene 256 saltos adyacentes de 128 niveles de luminancia. Con desenfoque gaussiano de radio 3 el salto máximo baja a 16, pero alcanza 61 a cuatro píxeles. Se usa 32 para separar bordes fuertes de transiciones suaves. Se exigen ocho saltos para que un píxel aislado (hasta cuatro) no baste.
+- La razón entre diferencias medias absolutas a uno y cuatro píxeles es 0,24 en ambos rectángulos y 1 en la rampa. Con menos de ocho bordes, razón ≤ 0,45 y salto ancho ≥ 32 sugieren desenfoque. La rampa (salto ancho 4) queda como poca textura. El ruido de semilla 19 da 0,995 y un 77 % de saltos fuertes frente al 0,8 % del rectángulo claro. Se marca posible ruido desde 0,8 y 25 % conjuntamente.
+- El detalle tenue tiene rango 8 frente a 128 del claro. Por debajo de 24 se revisa por bajo contraste. También se revisan menos de 64 píxeles válidos, menos de media región cubierta o falta de pares a cuatro píxeles. Son límites conservadores de desarrollo, no garantías sobre fotografías reales.
+
+Falsos descartes: la rampa, el detalle tenue y una estructura clara con solo un 37,5 % de cobertura siguen siendo visibles, pero se retienen para revisión. Una textura fina puede parecer ruido. Una máscara que dibuje una silueta sobre un único color válido se considera uniforme. Conviene revisar el original y la máscara antes de descartar esa información.
 
 ### Paquete de evaluación FMM (#9)
 

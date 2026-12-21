@@ -1,7 +1,6 @@
 """Standalone synthetic control for #15. No catalog or tool execution."""
 import argparse
 from dataclasses import asdict
-from hashlib import file_digest
 from importlib import import_module
 import json
 from pathlib import Path
@@ -55,6 +54,7 @@ def controls():
 
 
 def main() -> None:
+    from hashlib import file_digest
     import resource
 
     parser = argparse.ArgumentParser(description=__doc__)

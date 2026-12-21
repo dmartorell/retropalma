@@ -23,7 +23,11 @@ def run(args: argparse.Namespace) -> object:
         if args.command == 'job':
             limits = {key: vars(args)[key] for key in jobs.DEFAULT_LIMITS
                       if vars(args).get(key) is not None}
-            job_id = jobs.create_fixture(db, limits=limits) if args.action == 'create' else args.id
+            if args.action == 'create':
+                job_id = (jobs.create_fmm(db, args.fmm, limits=limits) if args.fmm
+                          else jobs.create_fixture(db, limits=limits))
+                return jobs.status(db, job_id)
+            job_id = args.id
             if args.action == 'import':
                 if args.file and not args.authorize:
                     raise ValueError('La importación de archivos requiere --authorize')
@@ -36,7 +40,14 @@ def run(args: argparse.Namespace) -> object:
             elif args.action in ('run', 'resume'):
                 if (args.model == 'local') != (args.gguf is not None):
                     raise ValueError('Usa --gguf únicamente junto con --model local')
-                model = LocalModel(args.gguf) if args.model == 'local' else SimulatedModel()
+                scope = jobs.fmm_scope(db, job_id)
+                model: LocalModel | SimulatedModel
+                if scope:
+                    if args.model != 'local':
+                        raise ValueError('El agente sintético no puede ejecutar FMM')
+                    model = LocalModel.for_coverage(args.gguf, scope, jobs.candidates(db, job_id))
+                else:
+                    model = LocalModel(args.gguf) if args.model == 'local' else SimulatedModel()
                 if args.action == 'run':
                     jobs.run(db, workspace, job_id, model)
                 else:
@@ -75,7 +86,9 @@ def main() -> None:
     commands.add_parser('init', help='Inicializar el catálogo local')
     job = commands.add_parser('job').add_subparsers(dest='action', required=True)
     create = job.add_parser('create')
-    create.add_argument('--fixture', action='store_true', required=True)
+    package = create.add_mutually_exclusive_group(required=True)
+    package.add_argument('--fixture', action='store_true')
+    package.add_argument('--fmm', type=Path, metavar='INPUT')
     resume = job.add_parser('resume')
     for execution in (job.add_parser('run'), resume):
         execution.add_argument('id', type=int)

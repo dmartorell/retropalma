@@ -83,6 +83,27 @@ class CatalogCLI(unittest.TestCase):
         self.assertEqual(resumed['status'], 'waiting_for_review')
         self.assertEqual(resumed['usage']['model_calls'], 6)
 
+    def test_fmm_keeps_the_approved_scope_and_refuses_the_fixture_agent(self) -> None:
+        job = self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        self.assertEqual(job['area'], 'fmm-area-v1')
+        self.assertEqual(job['period'], [1970, 1980])
+        self.assertEqual(job['events'][0]['scope']['periodos_inclusivos']['contraste_anterior'], [1965, 1969])
+        self.assertEqual(job['events'][0]['scope']['periodos_inclusivos']['contraste_posterior'], [1981, 1985])
+        self.assertNotEqual(self.invoke('job', 'run', str(job['id'])).returncode, 0)
+        self.assertEqual(self.cli('evidence', 'list'), [])
+
+    @unittest.skipUnless(os.getenv('RETROPALMA_GGUF'), 'Requiere pesos locales')
+    def test_fmm_without_evidence_records_a_gap_not_a_historical_claim(self) -> None:
+        job = self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        result = self.cli('job', 'run', str(job['id']), '--model', 'local',
+                          '--gguf', os.environ['RETROPALMA_GGUF'])
+        self.assertEqual(result['status'], 'waiting_for_review')
+        self.assertEqual(result['proposals'], [])
+        self.assertEqual(result['usage']['replans'], 1)
+        self.assertEqual(self.cli('evidence', 'list'), [])
+        publish = self.invoke('snapshot', 'publish', str(job['id']), '--crs', 'EPSG:4326')
+        self.assertNotEqual(publish.returncode, 0)
+
     def test_fixture_job_starts_pending(self) -> None:
         job = self.cli('job', 'create', '--fixture')
         self.assertEqual(job['status'], 'pending')

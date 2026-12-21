@@ -50,15 +50,42 @@ class _Checkpoint:
 
 
 def create_fixture(db: sqlite3.Connection, *, limits: dict[str, int] | None = None) -> int:
+    return _create(db, 'Sector sintético A', 1974, 1978,
+                   'Documentar las construcciones de las parcelas 1 y 2', limits)
+
+
+def create_fmm(db: sqlite3.Connection, directory: Path, *, limits: dict[str, int] | None = None) -> int:
+    # Only the frozen blind package is approved for this pilot.
+    hashes = {
+        'area.geojson': '84c6d66328855c421fa9fa752b1c7efda230ee47c9db5706cdd35c5b7a075e32',
+        'eje.geojson': '1650a0e36d9c53aaf1bd5329d6b3948d4f83fd2bf0c0120eedafeea8c7d6fa99',
+        'encargo.json': '2894fe74407a4d643bc6d2ff2b949882ad21d9bac00d29a645e2dbb7a1fe4670',
+    }
+    inputs = {}
+    for name, digest in hashes.items():
+        data = (directory / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError(f'Entrada distinta del paquete FMM v1: {name}')
+        inputs[name] = json.loads(data)
+    scope = inputs['encargo.json']
+    scope['sha256'] = hashes
+    scope['nombre'] = inputs['eje.geojson']['properties']['nombre']
+    start, end = scope['periodos_inclusivos']['principal']
+    return _create(db, inputs['area.geojson']['id'], start, end,
+                   '\n'.join(scope['objetivos']), limits, scope=scope)
+
+
+def _create(db: sqlite3.Connection, area: str, start: int, end: int, objective: str,
+            limits: dict[str, int] | None, **details: object) -> int:
     checkpoint = _Checkpoint(limits=_updated_limits(DEFAULT_LIMITS, limits))
     with db:
         job_id = db.execute('''
             INSERT INTO job(area, year_from, year_to, objective, status)
-            VALUES (?, 1974, 1978, ?, 'pending')
-        ''', ('Sector sintético A', 'Documentar las construcciones de las parcelas 1 y 2')).lastrowid
+            VALUES (?, ?, ?, ?, 'pending')
+        ''', (area, start, end, objective)).lastrowid
         assert job_id is not None
         checkpoint.save(db, job_id)
-        _record(db, job_id, status='pending', limits=checkpoint.limits)
+        _record(db, job_id, status='pending', limits=checkpoint.limits, **details)
         return job_id
 
 
@@ -221,6 +248,15 @@ def record_publication(db: sqlite3.Connection, job_id: int, version: int) -> Non
     _record(db, job_id, status='completed', snapshot_version=version)
 
 
+def fmm_scope(db: sqlite3.Connection, job_id: int) -> dict[str, Any] | None:
+    row = db.execute('SELECT payload FROM job_event WHERE job_id = ? ORDER BY id LIMIT 1',
+                     (job_id,)).fetchone()
+    if row is None:
+        raise ValueError(f'Encargo sin evento inicial: {job_id}')
+    scope = json.loads(row[0]).get('scope')
+    return scope if isinstance(scope, dict) and scope.get('id') == 'fmm-v1' else None
+
+
 def _events(db: sqlite3.Connection, job_id: int) -> list[dict[str, Any]]:
     return [dict(json.loads(payload), created_at=timestamp) for timestamp, payload
             in db.execute('SELECT created_at, payload FROM job_event '
@@ -315,6 +351,13 @@ def _execute(db: sqlite3.Connection, workspace: Path, job_id: int,
     args = call.arguments
     if not isinstance(args, dict) or args.keys() != TOOLS[call.tool].arguments:
         return {'error': 'Argumentos inválidos'}
+    if fmm_scope(db, job_id):
+        if call.tool == 'list_evidence':
+            linked = {c['evidence_id'] for c in candidates(db, job_id)}
+            return {'evidence': [item for item in catalog.list_evidence(db)
+                                 if item['id'] in linked and item['rights'] == 'cleared']}
+        if call.tool != 'replan':
+            return {'error': 'Herramienta no autorizada para la revisión de huecos FMM'}
     match call.tool:
         case 'import_fixture':
             before = db.execute('SELECT COUNT(*) FROM evidence').fetchone()[0]
@@ -557,7 +600,10 @@ def _drive(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inferenc
                 proposed = any('proposal_id' in step.result for step in history)
                 checkpoint.pending = None
                 checkpoint.save(db, job_id)
-                _set_state(db, job_id, 'waiting_for_review' if proposed else 'failed')
+                gap = (fmm_scope(db, job_id) is not None
+                       and any(step.result.get('evidence') == [] for step in history)
+                       and any(step.result.get('replanned') for step in history))
+                _set_state(db, job_id, 'waiting_for_review' if proposed or gap else 'failed')
                 return
             else:
                 error = _apply_pending(db, workspace, job_id, checkpoint, history, permissions)

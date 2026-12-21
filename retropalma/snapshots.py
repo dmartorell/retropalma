@@ -161,6 +161,8 @@ def _build(db: sqlite3.Connection, job_id: int, crs: str) -> dict[str, Any]:
         if decision['uncertainty']:
             uncertainties.append({'proposal_id': proposal_id,
                                   'description': decision['uncertainty']})
+    if not observations and jobs.fmm_scope(db, job_id):
+        raise ValueError('FMM requiere al menos una Observación revisada para publicar')
     current = db.execute('SELECT COALESCE(MAX(version), 0) FROM research_snapshot '
                          'WHERE job_id = ?', (job_id,)).fetchone()[0]
     version = int(current) + 1

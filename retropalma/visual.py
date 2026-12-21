@@ -8,7 +8,8 @@ from PIL import Image, ImageChops, __version__ as pillow_version
 PARAMETERS = {
     'min_valid_pixels': 64, 'min_coverage': 0.5, 'min_range': 24,
     'edge_step': 32, 'min_edges': 8, 'wide_step': 4,
-    'noise_ratio': 0.8, 'noise_density': 0.25, 'blur_ratio': 0.45,
+    'noise_step': 8, 'noise_ratio': 0.8, 'noise_density': 0.25, 'blur_ratio': 0.45,
+    'min_alpha': 32,
     'min_wide_peak': 32,
 }
 
@@ -34,12 +35,43 @@ def _differences(gray, mask, step):
         'mean': sum(i * n for i, n in enumerate(histogram)) / pairs if pairs else 0,
         'peak': max((i for i, n in enumerate(histogram) if n), default=0),
         'edges': sum(histogram[PARAMETERS['edge_step']:]),
+        'change_density': sum(histogram[PARAMETERS['noise_step']:]) / pairs if pairs else 0,
     }
 
 
 def _level_range(channel, mask):
     levels = [i for i, n in enumerate(channel.histogram(mask)) if n]
     return levels[-1] - levels[0]
+
+
+def _classify(metrics):
+    p = PARAMETERS
+    if not metrics['valid_pixels']:
+        return 'uninterpretable', ['no_data' if metrics['visible_pixels'] else 'transparent']
+    if not any(metrics['rgba_ranges']):
+        return 'uninterpretable', ['uniform_valid_pixels']
+    if not metrics['readable_pixels']:
+        return 'review', ['low_opacity']
+
+    near, wide = metrics['adjacent'], metrics['wide']
+    ratio = metrics['mean_ratio']
+    reasons = []
+    if (metrics['readable_pixels'] < p['min_valid_pixels']
+            or metrics['readable_coverage'] < p['min_coverage'] or not wide['pairs']):
+        reasons.append('insufficient_coverage')
+    if metrics['luma_range'] < p['min_range']:
+        reasons.append('low_contrast')
+    elif (ratio is not None and ratio >= p['noise_ratio']
+          and near['change_density'] >= p['noise_density']):
+        reasons.append('possible_noise')
+    elif near['edges'] < p['min_edges']:
+        if ratio is not None and ratio <= p['blur_ratio'] and wide['peak'] >= p['min_wide_peak']:
+            reasons.append('possible_blur')
+        else:
+            reasons.append('low_texture')
+    if reasons:
+        return 'review', reasons
+    return 'ready', ['distinct_edges']
 
 
 def assess_visual(original: bytes | None, region: tuple[int, int, int, int] | None = None,
@@ -50,7 +82,7 @@ def assess_visual(original: bytes | None, region: tuple[int, int, int, int] | No
         raise ValueError('NoData debe ser un color RGB de 8 bits')
     metrics = {}
     report = {
-        'version': 'visual/1', 'pillow': pillow_version, 'parameters': PARAMETERS.copy(),
+        'version': 'visual/2', 'pillow': pillow_version, 'parameters': PARAMETERS.copy(),
         'sha256': sha256(original).hexdigest() if original is not None else None,
         'region': list(region) if region is not None else None, 'metrics': metrics,
         'transformations': [], 'mask': None,
@@ -89,36 +121,20 @@ def assess_visual(original: bytes | None, region: tuple[int, int, int, int] | No
     valid = mask.histogram()[255]
     coverage = valid / (rgba.width * rgba.height)
     metrics.update(visible_pixels=visible, valid_pixels=valid, coverage=coverage)
-    if not valid:
-        return result('uninterpretable', 'no_data' if visible else 'transparent')
-
-    # Preserve chromatic and alpha-only detail even when luminance is constant.
-    ranges = [_level_range(channel, mask) for channel in rgba.split()]
-    metrics['rgba_ranges'] = ranges
-    if not any(ranges):
-        return result('uninterpretable', 'uniform_valid_pixels')
-
-    report['transformations'].append('L')
-    gray = rgba.convert('L')
-    contrast = _level_range(gray, mask)
-    p = PARAMETERS
-    near = _differences(gray, mask, 1)
-    wide = _differences(gray, mask, p['wide_step'])
-    ratio = near['mean'] / wide['mean'] if wide['mean'] else None
-    metrics.update(luma_range=contrast, adjacent=near, wide=wide, mean_ratio=ratio)
-    reasons = []
-    if valid < p['min_valid_pixels'] or coverage < p['min_coverage'] or not wide['pairs']:
-        reasons.append('insufficient_coverage')
-    if contrast < p['min_range']:
-        reasons.append('low_contrast')
-    elif (ratio is not None and ratio >= p['noise_ratio']
-          and near['edges'] >= p['noise_density'] * near['pairs']):
-        reasons.append('possible_noise')
-    elif near['edges'] < p['min_edges']:
-        if ratio is not None and ratio <= p['blur_ratio'] and wide['peak'] >= p['min_wide_peak']:
-            reasons.append('possible_blur')
-        else:
-            reasons.append('low_texture')
-    if reasons:
-        return result('review', *reasons)
-    return result('ready', 'distinct_edges')
+    if valid:
+        # Check exact uniformity before excluding faint detail from edge measurements.
+        metrics['rgba_ranges'] = [_level_range(channel, mask) for channel in rgba.split()]
+    report['detail_mask'] = 'valid and alpha >= min_alpha'
+    opaque = rgba.getchannel('A').point(lambda a: 255 if a >= PARAMETERS['min_alpha'] else 0)
+    detail = ImageChops.darker(mask, opaque)
+    readable = detail.histogram()[255]
+    metrics.update(readable_pixels=readable, readable_coverage=readable / (rgba.width * rgba.height))
+    if readable:
+        report['transformations'].append('L')
+        gray = rgba.convert('L')
+        near = _differences(gray, detail, 1)
+        wide = _differences(gray, detail, PARAMETERS['wide_step'])
+        ratio = near['mean'] / wide['mean'] if wide['mean'] else None
+        metrics.update(luma_range=_level_range(gray, detail), adjacent=near, wide=wide, mean_ratio=ratio)
+    status, reasons = _classify(metrics)
+    return result(status, *reasons)

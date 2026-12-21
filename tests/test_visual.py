@@ -25,10 +25,15 @@ class VisualTest(unittest.TestCase):
         clear = rectangle()
         noise = Image.frombytes('L', clear.size, Random(19).randbytes(128 * 128))
         ramp = Image.frombytes('L', clear.size, bytes(range(128)) * 128)
+        moderate_noise = noise.point(lambda v: 96 + v // 5)
+        faint_alpha = clear.convert('RGBA')
+        faint_alpha.putalpha(1)
         controls = [
             (rectangle(96), 'uninterpretable', 'uniform_valid_pixels'),
             (Image.new('RGBA', clear.size), 'uninterpretable', 'transparent'),
             (noise, 'review', 'possible_noise'),
+            (moderate_noise, 'review', 'possible_noise'),
+            (faint_alpha, 'review', 'low_opacity'),
             (clear.filter(ImageFilter.GaussianBlur(3)), 'review', 'possible_blur'),
             (rectangle(104), 'review', 'low_contrast'),
             (ramp, 'review', 'low_texture'),
@@ -45,6 +50,17 @@ class VisualTest(unittest.TestCase):
                     self.assertEqual(report['status'], status)
                     self.assertEqual(report['reasons'], [reason])
                     self.assertEqual(report['attempt_reading'], status == 'ready')
+                    if image is ramp:
+                        self.assertEqual(report['metrics']['mean_ratio'], 0.25)
+
+    def test_faint_structure_does_not_supply_edges_on_opaque_background(self):
+        image = rectangle().convert('RGBA')
+        image.paste((224, 224, 224, 31), (32, 32, 96, 96))
+        report = assess_visual(png(image))
+        self.assertEqual(report['metrics']['coverage'], 1)
+        self.assertEqual(report['metrics']['readable_coverage'], 0.75)
+        self.assertEqual(report['metrics']['adjacent']['edges'], 0)
+        self.assertEqual(report['status'], 'review')
 
     def test_missing_or_broken_data_never_passes(self):
         for original in (None, b'', b'not an image', png(rectangle())[:50]):

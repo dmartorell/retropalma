@@ -28,9 +28,23 @@ printf '%s\n' "$run"
 ```
 
 1. Registrar en `results/` la fecha, la versión del paquete, proveedor, modelo, herramientas, límites y cualquier aporte manual anterior o durante la ejecución. Partir de un workspace vacío en `results/`. Aplicar los límites de 0A, incluido coste remoto de 0 € por defecto. No reutilizar un catálogo con datos de referencia.
-2. Dar al agente solo los tres archivos de `input/` y acceso a sus herramientas registradas. No montar el checkout ni dar acceso al archivo de revisión, los recortes o el informe de una ejecución anterior. La CLI actual solo crea Encargos del fixture: `encargo.json` es un insumo del piloto, no un comando compatible con `job create --fixture`. No sustituir el Encargo FMM por el fixture para evaluar el modelo.
+2. Dar al agente solo los tres archivos de `input/` y acceso a sus herramientas registradas. No montar el checkout ni dar acceso al archivo de revisión, los recortes o el informe de una ejecución anterior. Usar `job create --fmm input` desde la carpeta del intento con el paquete Python disponible. Se verifican los hashes de los tres archivos de v1. No sustituir el Encargo FMM por el fixture para evaluar el modelo.
 3. Cerrar la recogida y guardar el estado, las Propuestas originales y el rastro de adquisición antes de consultar la línea base. Confirmar `(cd "$run" && shasum -a 256 -c results/input.sha256)`. Si hubo exposición de la referencia, marcar la ejecución como no ciega y no usarla para juzgar la calidad del modelo. Si una Fuente aparece por búsqueda independiente, no excluirla: anotar cómo se encontró.
 4. Revisar con la línea base del mismo commit, en un contexto separado. Escribir decisiones, comparación, informe y eventual Snapshot en `results/` sin cambiar `input/`, la línea base ni los resultados originales. Conservar esa carpeta fuera del árbol versionado. Otro intento parte de cero y nunca sobrescribe el anterior.
+
+## Ejecución de #10
+
+Con el entorno local de [Qwen](../../README.md#modelo-local-opcional-e-intercambio-de-adaptador-8) activo, copiar solo el código de Research desde la raíz. Ejemplo mínimo, no una reproducción de las 27 consultas:
+
+```sh
+cp -R retropalma "$run/" && cd "$run" || exit 1
+rp() { python -m retropalma research --workspace results/ws "$@"; }
+rp init
+rp job create --fmm input > results/create.json
+rp job search 1 --provider commons --public-query 'Francesc Martí i Mora'
+```
+
+Revisar los candidatos antes de cerrar. Solo si no hay Evidencias adquiridas, ejecutar `rp job run 1 --model local --gguf "$RETROPALMA_GGUF" > results/original.json`. Esta ruta consulta el catálogo y pide priorizar un hueco. No admite el agente sintético ni analiza originales. No publicar un Snapshot vacío. Conservar SQLite y seguir los pasos 3 y 4 antes de consultar el [veredicto de 0A](veredicto-0a.md).
 
 ## Revisión de Propuestas
 

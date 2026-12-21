@@ -87,7 +87,7 @@ Cada búsqueda o adquisición consume una llamada de herramienta, tiempo y bytes
 
 ### Paquete de evaluación FMM (#9)
 
-El [paquete FMM](research/FMM/README.md) fija el Área de investigación, la entrada del agente y el protocolo de revisión. La línea base se consulta después de cerrar la recogida. El paquete no ejecuta el piloto vivo (#10).
+El [paquete FMM](research/FMM/README.md) fija el Área de investigación, la entrada del agente y el protocolo de revisión. La línea base y el [veredicto de 0A (#10)](research/FMM/veredicto-0a.md) son solo para revisión, después de cerrar la recogida.
 
 ### Derechos y transferencias
 

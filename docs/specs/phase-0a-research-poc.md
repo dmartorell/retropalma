@@ -77,7 +77,7 @@ Antes de la ejecución evaluada se preparará una línea base manual pequeña e 
 
 El segundo piloto encontró tres fichas, no tres imágenes utilizables. Priorizar recortes WMS de IDEmallorca (1973 y contraste de 1968) e IDEIB (1984 nominal, con menciones a 1989–90). No exigir un expediente escrito, las tres capas ni un año exacto para iniciar el análisis. El texto autorizado sigue siendo complementario para contrastar nombres, usos y fechas. Una fecha nominal no fecha el fotograma local ni permite inferir vigencia durante una década.
 
-Usar al menos una imagen real autorizada para evaluar el modelo en FMM. Si falta, registrar el bloqueo, mantener la evaluación de FMM como no evaluable para el modelo y buscar otra imagen con permisos. Un control sintético o una prueba en otra zona no acreditan cobertura de FMM. No abrir la referencia ni los informes anteriores al agente. Congelar catálogo, pasos y Propuestas antes del contraste humano.
+El piloto no depende del cierre de #16. Para evaluar el modelo en FMM basta con disponer de al menos una imagen real del Área autorizada para análisis local, incluso de aportación manual. Si no hay ninguna, completar el informe con los Huecos y alternativas, sin publicar un Snapshot vacío ni declarar evaluada la capacidad visual. Un control sintético o una prueba en otra zona no acreditan cobertura de FMM. No abrir la referencia ni los informes anteriores al agente. Congelar catálogo, pasos y Propuestas antes del contraste humano.
 
 ## 4. Persistencia y artefactos
 
@@ -228,6 +228,8 @@ Una fuente con derechos sin resolver puede registrarse como referencia. Mientras
 Solo se conservan sus metadatos públicos, URL y restricciones conocidas.
 
 Para imágenes, comprobar por capa y por uso los permisos de adquisición, análisis local y conservación de interpretaciones, derivados y publicación. Registrar fuente del permiso, licencia y atribución. `job crop` de #14 registra `restricted` con `local_research`: no basta para proponer. Exigir autorización adicional verificable para el análisis y las Propuestas internas, sin relajar la denegación general de material restringido. Revalidar derechos en cada uso, incluida la reanudación. Una revisión favorable no autoriza publicar. Sin permiso de publicación de los datos resultantes, excluirlos del Snapshot. No enviar imágenes a modelos remotos en esta vertical.
+
+La falta de permiso para una operación no pausa ni hace fallar el Encargo. El agente avisa en la CLI, el estado y el informe, identificando imagen o Candidato, capa, uso omitido, motivo y cómo resolverlo. El backend omite solo el uso no autorizado y continúa con las demás imágenes. Si falta únicamente permiso de publicación, siguen permitidos el análisis y la revisión interna ya autorizados, sin exportar esos resultados.
 
 Política predeterminada para modelos remotos:
 

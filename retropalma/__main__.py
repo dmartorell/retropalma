@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from . import catalog, jobs, reviews, search, snapshots
+from . import catalog, jobs, maps, reviews, search, snapshots
 from .local import LocalModel
 from .model import SimulatedModel
 
@@ -33,7 +33,19 @@ def run(args: argparse.Namespace) -> object:
                     raise ValueError('La importación de archivos requiere --authorize')
                 jobs.import_manual(db, workspace, job_id, authorized_file=args.file, url=args.url)
             elif args.action == 'search':
-                jobs.collect(db, workspace, job_id, args.provider, public_query=args.public_query, limits=limits)
+                provider: search.SearchProvider
+                if args.provider == 'commons':
+                    provider = search.Commons()
+                    query = args.public_query
+                else:
+                    scope = jobs.fmm_scope(db, job_id)
+                    if not scope or 'bbox' not in scope or args.public_query is not None:
+                        raise ValueError('Crea un encargo FMM nuevo y omite --public-query')
+                    provider = maps.Maps(args.provider, scope['bbox'], scope['periodos_inclusivos'])
+                    query = scope['id']
+                jobs.collect(db, workspace, job_id, provider, public_query=query, limits=limits)
+            elif args.action == 'reference':
+                jobs.register_reference(db, workspace, job_id, args.candidate)
             elif args.action == 'acquire':
                 jobs.collect(db, workspace, job_id, search.Commons(), authorized_candidate=args.candidate,
                              limits=limits)
@@ -102,9 +114,11 @@ def main() -> None:
     manual.add_argument('--authorize', action='store_true')
     find = job.add_parser('search')
     find.add_argument('id', type=int)
-    providers = {'commons': search.Commons()}
-    find.add_argument('--provider', choices=providers, required=True)
-    find.add_argument('--public-query', required=True)
+    find.add_argument('--provider', choices=['commons', *maps.CATALOGS], required=True)
+    find.add_argument('--public-query', help='Prefijo público obligatorio solo para Commons')
+    reference = job.add_parser('reference')
+    reference.add_argument('id', type=int)
+    reference.add_argument('candidate', type=int)
     acquire = job.add_parser('acquire')
     acquire.add_argument('id', type=int)
     acquire.add_argument('candidate', type=int)
@@ -139,8 +153,6 @@ def main() -> None:
     restrict.add_argument('--reason', required=True)
     args = parser.parse_args()
     try:
-        if args.command == 'job' and args.action == 'search':
-            args.provider = providers[args.provider]
         print(json.dumps(run(args), ensure_ascii=False, indent=2))
     except (OSError, sqlite3.Error, ValueError) as error:
         parser.error(str(error))

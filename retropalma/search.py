@@ -1,9 +1,9 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import http.client
 import json
 from time import monotonic
 import re
-from typing import Callable, Protocol
+from typing import Any, Callable, Protocol
 from urllib.parse import unquote, urlencode, urlsplit
 
 
@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlencode, urlsplit
 class Candidate:
     title: str
     url: str
+    metadata: dict[str, Any] = field(default_factory=dict, hash=False)
 
 
 Fetch = Callable[[str], bytes]
@@ -34,6 +35,7 @@ class Download:
     deadline: float
     cancelled: Callable[[], bool]
     received: int = 0
+    calls: int = 0
 
     def _timeout(self) -> float:
         if self.cancelled():
@@ -47,9 +49,12 @@ class Download:
         parts = urlsplit(url)
         if parts.scheme != 'https' or not parts.hostname or parts.netloc != parts.hostname:
             raise ValueError('Destino HTTPS inválido')
+        if not self.remaining:
+            raise LimitReached('download_bytes')
         connection = http.client.HTTPSConnection(parts.hostname, timeout=self._timeout())
         try:
             path = parts.path + ('?' + parts.query if parts.query else '')
+            self.calls += 1
             connection.request('GET', path, headers={
                 'User-Agent': 'Retropalma/0.1 (https://github.com/dmartorell/retropalma)'})
             with connection.getresponse() as response:

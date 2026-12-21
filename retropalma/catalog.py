@@ -36,6 +36,9 @@ def initialize(workspace: Path) -> None:
                 origin TEXT NOT NULL, evidence_id TEXT REFERENCES evidence(id),
                 reused INTEGER NOT NULL DEFAULT 0, UNIQUE(job_id, provider, url, origin)
             );
+            CREATE TABLE IF NOT EXISTS candidate_metadata (
+                candidate_id INTEGER PRIMARY KEY REFERENCES candidate(id), payload TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS evidence_restriction (
                 evidence_id TEXT PRIMARY KEY REFERENCES evidence(id),
                 kind TEXT NOT NULL CHECK (kind IN ('private', 'restricted', 'unknown', 'reference_only')),

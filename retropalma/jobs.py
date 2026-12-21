@@ -68,6 +68,9 @@ def create_fmm(db: sqlite3.Connection, directory: Path, *, limits: dict[str, int
             raise ValueError(f'Entrada distinta del paquete FMM v1: {name}')
         inputs[name] = json.loads(data)
     scope = inputs['encargo.json']
+    ring = inputs['area.geojson']['geometry']['coordinates'][0]
+    lon, lat = zip(*ring)
+    scope['bbox'] = [min(lon), min(lat), max(lon), max(lat)]
     scope['sha256'] = hashes
     scope['nombre'] = inputs['eje.geojson']['properties']['nombre']
     start, end = scope['periodos_inclusivos']['principal']
@@ -108,14 +111,26 @@ def status(db: sqlite3.Connection, job_id: int) -> dict[str, Any]:
 
 
 def candidates(db: sqlite3.Connection, job_id: int) -> list[dict[str, Any]]:
-    return [dict(row) for row in db.execute(
-        'SELECT * FROM candidate WHERE job_id = ? ORDER BY id', (job_id,))]
+    items = []
+    for row in db.execute('''SELECT c.*, m.payload FROM candidate c
+                           LEFT JOIN candidate_metadata m ON m.candidate_id = c.id
+                           WHERE c.job_id = ? ORDER BY c.id''', (job_id,)):
+        item = dict(row)
+        payload = item.pop('payload')
+        if payload:
+            item['metadata'] = json.loads(payload)
+        items.append(item)
+    return items
 
 
 def _register(db: sqlite3.Connection, workspace: Path, job_id: int, provider: str,
               item: search.Candidate, origin: str, data: bytes | None = None) -> None:
     db.execute('''INSERT OR IGNORE INTO candidate(job_id, provider, title, url, origin)
                   VALUES (?, ?, ?, ?, ?)''', (job_id, provider, item.title, item.url, origin))
+    if item.metadata:
+        db.execute('''INSERT OR IGNORE INTO candidate_metadata
+                      SELECT id, ? FROM candidate WHERE job_id = ? AND provider = ? AND url = ? AND origin = ?''',
+                   (json.dumps(item.metadata), job_id, provider, item.url, origin))
     if data is None:
         return
     digest = hashlib.sha256(data).hexdigest()
@@ -155,6 +170,31 @@ def import_manual(db: sqlite3.Connection, workspace: Path, job_id: int, *,
         else:
             raise ValueError('Se necesita un archivo autorizado o una URL')
         _record(db, job_id, collection='manual', url=item.url, authorized=authorized_file is not None)
+
+
+def register_reference(db: sqlite3.Connection, workspace: Path, job_id: int, candidate_id: int) -> None:
+    """Operator decision on an already collected record. No network or original."""
+    with _runner(workspace, job_id), db:
+        db.execute('BEGIN IMMEDIATE')
+        if _job_state(db, job_id) != 'pending':
+            raise ValueError('Solo se registran referencias antes de ejecutar el encargo')
+        item = next((c for c in candidates(db, job_id) if c['id'] == candidate_id), None)
+        if not item or item.get('metadata', {}).get('rights') != 'reference_only':
+            raise ValueError('Se requiere una ficha cartográfica del encargo')
+        if item['evidence_id']:
+            return
+        metadata = item['metadata']
+        key = json.dumps([item['url'], metadata], sort_keys=True).encode()
+        ref = 'reference-' + hashlib.sha256(key).hexdigest()
+        year = metadata['nominal_year']
+        years = (year, year) if metadata['date_status'] == 'nominal' else None
+        coverage = f"Envolvente del servicio {metadata['crs']}: {metadata['bbox']}, no del fotograma"
+        reason = 'Solo ficha pública. Reutilización, derivados y transferencia sin autorizar.'
+        document = Document(ref, item['title'], years, coverage, item['provider'], item['url'],
+                            'reference_only', None, reason)
+        catalog.import_documents(db, workspace, documents=(document,))
+        db.execute('UPDATE candidate SET evidence_id = ? WHERE id = ?', (ref, candidate_id))
+        _record(db, job_id, collection='reference', candidate_id=candidate_id, evidence_id=ref)
 
 
 def _collection_paused(db: sqlite3.Connection, job_id: int, checkpoint: _Checkpoint) -> bool:
@@ -218,12 +258,13 @@ def collect(db: sqlite3.Connection, workspace: Path, job_id: int, provider: sear
             usage['download_bytes'] += fetch.received
             usage['time_seconds'] += monotonic() - start
             checkpoint.save(db, job_id)
+            audit = dict(provider=provider.name, received=fetch.received, http_calls=fetch.calls, **request)
             if _job_state(db, job_id) == 'cancelled':
-                _record(db, job_id, collection='cancelled', received=fetch.received)
+                _record(db, job_id, collection='cancelled', **audit)
                 return
             if isinstance(error, search.LimitReached):
                 _set_state(db, job_id, 'paused_limit', collection=True, limit=str(error),
-                           reason=f'Límite de recopilación: {error}')
+                           reason=f'Límite de recopilación: {error}', **audit)
                 return
             if not error:
                 try:
@@ -234,8 +275,8 @@ def collect(db: sqlite3.Connection, workspace: Path, job_id: int, provider: sear
                 except (ValueError, OSError, sqlite3.Error) as exc:
                     db.execute('ROLLBACK TO collect')
                     error = exc
-            _record(db, job_id, collection='failed' if error else 'completed', provider=provider.name,
-                    received=fetch.received, **request)
+            _record(db, job_id, collection='failed' if error else 'completed', **audit,
+                    **({'error': str(error)} if error else {}))
             if not _collection_paused(db, job_id, checkpoint) and state == 'paused_limit':
                 _set_state(db, job_id, 'pending')
         if error:

@@ -85,6 +85,40 @@ Alternativas sin buscador: `rp job import 1 --file RUTA --authorize` importa un 
 
 Cada búsqueda o adquisición consume una llamada de herramienta, tiempo y bytes recibidos, incluidos metadatos e intentos fallidos. Si se pausa antes de completar la operación, repite el comando con límites ampliados (por ejemplo, `--download-bytes 2000000` en total). Las descargas incompletas se reinician. Si ya consta el resultado y se agotó el presupuesto, continúa con `job resume` y el límite ampliado. El informe Markdown cuenta candidatos por origen y señala contenidos ya catalogados por hash. El snapshot JSON no incorpora candidatos.
 
+### Fichas cartográficas de Mallorca (#11)
+
+Con Python 3.10+ y un workspace nuevo, desde la raíz. No uses el catálogo de comprobación ni su salida para el siguiente piloto ciego. En catálogos anteriores, `init` añade la tabla de metadatos. Para buscar por área se necesita un Encargo FMM nuevo, ya que los antiguos no guardaron la envolvente.
+
+```sh
+W=$(mktemp -d)
+rp() { python3 -m retropalma research --workspace "$W" "$@"; }
+rp init
+rp job create --fmm research/FMM/v1/input
+rp job search 1 --provider idemallorca
+rp job search 1 --provider ideib
+rp job status 1
+```
+
+Lee `candidates[].metadata` y la URL de la ficha. Si procede conservarla, ejecuta `rp job reference 1 ID_CANDIDATO` y consulta el `evidence_id` devuelto con `rp evidence show ID_EVIDENCIA`. Es una decisión manual local, repetible y sin descarga. No equivale a `acquire --authorize`, que solo admite originales de Commons. Una referencia no habilita derivados, transferencias, Propuestas ni publicación. `sha256` es nulo porque no hay original, aunque la referencia tenga un ID estable.
+
+Las consultas no llevan `--public-query`. El proveedor lee el directorio público, preselecciona servicios fotográficos por año nominal en el nombre y cruza localmente la envolvente del Área con la envolvente WMS del servicio (oeste, sur, este, norte en grados). No envía el polígono ni el historial. Una intersección solo indica cobertura posible, no que exista un fotograma en ese punto. No se consultan teselas ni imágenes. Quedan fuera los servicios sin año reconocible o con año nominal fuera de las ventanas.
+
+`period` distingue `principal`, `contraste_anterior` y `contraste_posterior`. `nominal` no fecha un fotograma. Varias fechas en nombre, título, resumen o descripción se conservan en `years_mentioned` y se marcan `conflicting`, con `period` y años de la Evidencia nulos hasta verificar la ficha. Es una alerta conservadora, no una resolución de la discrepancia.
+
+Cada búsqueda cuenta como una herramienta. `events` muestra las peticiones HTTP, bytes y errores por operación, y `usage` los totales de herramientas, tiempo, bytes y coste. Una pausa o error no guarda lotes parciales. Repetir la búsqueda conserva la primera ficha del mismo encargo y URL. Para contrastar cambios del catálogo, crear otro encargo.
+
+#### Fuentes y vías manuales
+
+- [IDEmallorca, Consell de Mallorca](https://ide.conselldemallorca.net/imgsrv/rest/services/cim?f=pjson): `ImageServer` de mosaicos de Mallorca (`fotoAAAA`). Consulta pública sin clave. Comprobar autoría y condiciones con el Consell si `licenseInfo` está vacío. El [visor](https://cim.conselldemallorca.net/apps/imgmca/) permite contrastar el sector manualmente.
+- [IDEIB, Govern de les Illes Balears](https://ideib.caib.es/geoserveis/rest/services/imatges?f=pjson): `MapServer` de fotos y ortofotos (`GOIB_Foto_AAAA_*`, `GOIB_Ortofoto_AAAA_*`), regionales o parciales. Revisar `info/iteminfo` y el índice de vuelo. La [ficha consultada](https://ideib.caib.es/geoserveis/rest/services/imatges/GOIB_Ortofoto_1984_IB/MapServer/info/iteminfo?f=pjson) indica CC BY-SA sin concretar versión. No se generaliza esa licencia a otras capas ni se concede permiso automático.
+- [Archivo Municipal de Palma](https://arxiu.palma.es/qui-som-): inventarios, fondo fotográfico y consulta en sala de licencias de obras (1900–1991) y actividades (1900–1996). No se verificó una API espacial equivalente. [Pedir cita](https://arxiu.palma.es) indicando variantes del vial, cruces y años. Anotar signatura, sector, fecha del plano frente a la del expediente y condiciones de reproducción. Sin autorización, conservar solo la ficha en las notas de revisión. Importar un archivo local con `job import --file ... --authorize` únicamente si se ha confirmado su uso.
+
+Se eligieron los dos primeros por sus directorios estructurados, envolventes WMS y fichas accesibles sin credenciales ni pago. La consulta pública no acredita por sí sola el derecho de reutilización.
+
+#### Comprobación fuera de CI (21-12-2026 UTC, no es el piloto #13)
+
+En el workspace independiente `check11.uP0Q1SxY`, IDEmallorca devolvió dos candidatos (1968 y 1973, 5 peticiones, 13.048 bytes). IDEIB devolvió uno (3 peticiones, 15.525 bytes): año nominal 1984, descripción con 1989–90, sin periodo asignado. `job reference 1 3` produjo una referencia `reference_only` con fecha y hash nulos. Total: 2 herramientas, 8 peticiones, 28.573 bytes de metadatos, 4,326 s activos, 0 €, ningún original ni llamada al modelo. Son resultados de servicios vivos, no expectativas de las pruebas offline.
+
 ### Paquete de evaluación FMM (#9)
 
 El [paquete FMM](research/FMM/README.md) fija el Área de investigación, la entrada del agente y el protocolo de revisión. La línea base y el [veredicto de 0A (#10)](research/FMM/veredicto-0a.md) son solo para revisión, después de cerrar la recogida.

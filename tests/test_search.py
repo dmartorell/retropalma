@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from retropalma import __main__, search
+from retropalma import __main__, maps, search
 
 
 URL = 'https://upload.wikimedia.org/wikipedia/commons/f/ff/Palma_de_Mallorca%2C_1928.png'
@@ -34,6 +34,39 @@ class CommonsContract(unittest.TestCase):
                 provider.search('Palma', lambda _: response)
 
 
+class MapsContract(unittest.TestCase):
+    def test_catalog_filters_by_period_and_service_extent_not_by_known_flights(self) -> None:
+        directory = {'services': [{'name': f'cim/foto{year}', 'type': 'ImageServer'}
+                                  for year in (1950, 1976, 1978)]}
+        requests = []
+
+        def fetch(url: str) -> bytes:
+            requests.append(url)
+            if '/rest/services/cim?' in url:
+                return json.dumps(directory).encode()
+            if 'WMSServer' in url:
+                return bounds(3 if '1978' in url else 2)
+            return json.dumps({'title': 'Vuelo 1976', 'description': 'Aerial survey 1976'}).encode()
+
+        provider: search.SearchProvider = maps.Maps('idemallorca', (2.6, 39.5, 2.7, 39.6),
+                                                       {'principal': [1970, 1980]})
+        items = provider.search('fmm-v1', fetch)
+        self.assertEqual([item.title for item in items], ['Vuelo 1976'])
+        self.assertFalse(any('1950' in url for url in requests))
+        self.assertEqual(items[0].metadata['period'], 'principal')
+        self.assertEqual(items[0].metadata['bbox'], [2, 39, 4, 40])
+        with self.assertRaises(ValueError):
+            provider.resource(items[0].url)
+
+
+def bounds(west: int) -> bytes:
+    return f'''<WMS_Capabilities xmlns="http://www.opengis.net/wms"><Capability><Layer>
+        <EX_GeographicBoundingBox><westBoundLongitude>{west}</westBoundLongitude>
+        <southBoundLatitude>39</southBoundLatitude><eastBoundLongitude>4</eastBoundLongitude>
+        <northBoundLatitude>40</northBoundLatitude></EX_GeographicBoundingBox>
+        </Layer></Capability></WMS_Capabilities>'''.encode()
+
+
 class Response(BytesIO):
     status = 200
     length = None
@@ -56,6 +89,69 @@ class SearchCLI(unittest.TestCase):
         with patch.object(sys, 'argv', argv), redirect_stdout(StringIO()) as output:
             __main__.main()
         return json.loads(output.getvalue())
+
+    def test_map_search_preserves_conflicting_dates_without_acquiring(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        directory = json.dumps({'services': [
+            {'name': f'imatges/GOIB_Ortofoto_{year}_IB', 'type': 'MapServer'}
+            for year in (1967, 1971, 1982, 1985)]}).encode()
+        bodies = [directory]
+        for year in (1967, 1971, 1982, 1985):
+            bodies.extend([bounds(2), json.dumps({'title': f'Orto {year}',
+                           'description': 'Mosaico 1988-89' if year == 1985 else ''}).encode()])
+        self.reply.side_effect = [Response(body) for body in bodies]
+        self.cli('job', 'search', '2', '--provider', 'ideib')
+        job = self.cli('job', 'status', '2')
+        rows = [c['metadata'] for c in job['candidates']]
+        self.assertEqual([row['period'] for row in rows],
+                         ['contraste_anterior', 'principal', 'contraste_posterior', None])
+        self.assertEqual(rows[-1]['years_mentioned'], [1985, 1988, 1989])
+        self.assertEqual(rows[-1]['date_status'], 'conflicting')
+        self.assertEqual(job['usage']['download_bytes'], sum(map(len, bodies)))
+        self.assertEqual(job['events'][-1]['http_calls'], len(bodies))
+        self.assertEqual(self.cli('evidence', 'list'), [])
+
+    def test_map_limits_and_http_errors_keep_consumption_and_no_partial_batch(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        query = ('job', 'search', '2', '--provider', 'idemallorca')
+        directory = b'{"services":[{"name":"cim/foto1977","type":"ImageServer"}]}'
+        denied = Response(b'')
+        denied.status = 403
+        self.reply.side_effect = [Response(directory), Response(directory), denied]
+        paused = self.cli(*query, '--download-bytes', str(len(directory)))
+        self.assertEqual(paused['status'], 'paused_limit')
+        self.assertEqual(paused['events'][-1]['http_calls'], 1)
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli(*query, '--download-bytes', '5000', '--tool-calls', '5')
+        job = self.cli('job', 'status', '2')
+        failure = next(e for e in job['events'] if e.get('collection') == 'failed')
+        self.assertIn('HTTP 403', failure['error'])
+        self.assertEqual(failure['http_calls'], 2)
+        self.assertEqual(job['usage']['download_bytes'], 2 * len(directory))
+        self.assertEqual(job['candidates'], [])
+
+    def test_reference_is_explicit_idempotent_and_never_authorizes_an_original(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        self.reply.side_effect = [Response(b'{"services":[{"name":"cim/foto1979","type":"ImageServer"}]}'),
+                                  Response(bounds(2)), Response(b'{"title":"Foto 1979"}')]
+        self.cli('job', 'search', '2', '--provider', 'idemallorca')
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli('job', 'acquire', '2', '1', '--authorize')
+        for _ in range(2):
+            job = self.cli('job', 'reference', '2', '1')
+        ref = job['candidates'][0]['evidence_id']
+        evidence = self.cli('evidence', 'show', ref)
+        self.assertEqual(evidence['rights'], 'reference_only')
+        self.assertIsNone(evidence['sha256'])
+        self.assertEqual(evidence['years'], [1979, 1979])
+        self.assertIn('EPSG:4326', evidence['coverage'])
+        self.assertEqual(len(evidence['acquisitions']), 1)
+        self.assertEqual(evidence['acquisitions'][0]['url'], job['candidates'][0]['url'])
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli('job', 'authorize-transfer', '2', ref)
+        self.assertEqual(self.http.call_count, 3)
+        self.assertEqual(list((self.workspace / 'blobs').iterdir()), [])
+        self.assertEqual(job['proposals'], [])
 
     def test_redirect_and_restricted_duplicate_never_grant_reuse(self) -> None:
         path = self.workspace / 'archive.bin'

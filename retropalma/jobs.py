@@ -54,10 +54,13 @@ def create_fixture(db: sqlite3.Connection, *, limits: dict[str, int] | None = No
                    'Documentar las construcciones de las parcelas 1 y 2', limits)
 
 
+_FMM_AREA_HASH = '84c6d66328855c421fa9fa752b1c7efda230ee47c9db5706cdd35c5b7a075e32'
+
+
 def create_fmm(db: sqlite3.Connection, directory: Path, *, limits: dict[str, int] | None = None) -> int:
     # Only the frozen blind package is approved for this pilot.
     hashes = {
-        'area.geojson': '84c6d66328855c421fa9fa752b1c7efda230ee47c9db5706cdd35c5b7a075e32',
+        'area.geojson': _FMM_AREA_HASH,
         'eje.geojson': '1650a0e36d9c53aaf1bd5329d6b3948d4f83fd2bf0c0120eedafeea8c7d6fa99',
         'encargo.json': '2894fe74407a4d643bc6d2ff2b949882ad21d9bac00d29a645e2dbb7a1fe4670',
     }
@@ -68,8 +71,8 @@ def create_fmm(db: sqlite3.Connection, directory: Path, *, limits: dict[str, int
             raise ValueError(f'Entrada distinta del paquete FMM v1: {name}')
         inputs[name] = json.loads(data)
     scope = inputs['encargo.json']
-    ring = inputs['area.geojson']['geometry']['coordinates'][0]
-    lon, lat = zip(*ring)
+    scope['geometry'] = inputs['area.geojson']['geometry']
+    lon, lat = zip(*scope['geometry']['coordinates'][0])
     scope['bbox'] = [min(lon), min(lat), max(lon), max(lat)]
     scope['sha256'] = hashes
     scope['nombre'] = inputs['eje.geojson']['properties']['nombre']
@@ -354,6 +357,19 @@ def fmm_scope(db: sqlite3.Connection, job_id: int) -> dict[str, Any] | None:
         raise ValueError(f'Encargo sin evento inicial: {job_id}')
     scope = json.loads(row[0]).get('scope')
     return scope if isinstance(scope, dict) and scope.get('id') == 'fmm-v1' else None
+
+
+def area_geometry(scope: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(scope.get('sha256'), dict) or scope['sha256'].get('area.geojson') != _FMM_AREA_HASH:
+        raise ValueError('Encargo sin Área FMM aprobada')
+    if 'geometry' in scope:
+        return scope['geometry']
+    # Existing v1 Encargos stored only the bounds and the approved file hash.
+    path = Path(__file__).resolve().parents[1] / 'research/FMM/v1/input/area.geojson'
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != _FMM_AREA_HASH:
+        raise ValueError('Área distinta del paquete FMM v1')
+    return json.loads(data)['geometry']
 
 
 def _events(db: sqlite3.Connection, job_id: int) -> list[dict[str, Any]]:

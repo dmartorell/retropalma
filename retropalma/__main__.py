@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from . import catalog, jobs, maps, reviews, search, snapshots
+from . import catalog, jobs, maps, regions, reviews, search, snapshots
 from .local import LocalModel
 from .model import SimulatedModel
 
@@ -49,6 +49,9 @@ def run(args: argparse.Namespace) -> object:
             elif args.action == 'crop':
                 grant = json.loads(args.grant.read_text()) if args.grant and args.authorize else None
                 jobs.crop(db, workspace, job_id, args.candidate, args.layer, grant, limits)
+            elif args.action == 'regions':
+                return regions.open_regions(db, workspace, job_id, args.candidate,
+                                            args.tile_size).describe(args.region)
             elif args.action == 'acquire':
                 jobs.collect(db, workspace, job_id, search.Commons(), authorized_candidate=args.candidate,
                              limits=limits)
@@ -132,6 +135,11 @@ def main() -> None:
     crop.add_argument('--layer', required=True)
     crop.add_argument('--authorize', action='store_true')
     crop.add_argument('--grant', type=Path)
+    partition = job.add_parser('regions', help='Listar o inspeccionar ventanas del recorte WMS')
+    partition.add_argument('id', type=int)
+    partition.add_argument('candidate', type=int)
+    partition.add_argument('--tile-size', type=int, default=regions.DEFAULT_TILE)
+    partition.add_argument('--region', metavar='ID_REGION')
     for command in (create, resume, find, acquire, crop):
         for key in jobs.DEFAULT_LIMITS:
             command.add_argument('--' + key.replace('_', '-'), type=int)

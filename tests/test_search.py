@@ -332,6 +332,17 @@ class SearchCLI(unittest.TestCase):
         self.assertEqual(len(evidence['acquisitions']), 2)
         self.assertEqual((self.workspace / 'blobs' / evidence['sha256']).read_bytes(), image)
         self.assertEqual(job['proposals'], [])
+        http_calls = self.http.call_count
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli('job', 'regions', '2', str(first['id']), '--tile-size', '1')
+        a, b = [self.cli('job', 'regions', '2', str(candidate['id'])) for candidate in (first, second)]
+        self.assertEqual(a['grid'], b['grid'])
+        self.assertEqual(a['acquisition']['sha256'], b['acquisition']['sha256'])
+        self.assertEqual([r['window'] for r in a['regions']], [r['window'] for r in b['regions']])
+        self.assertGreater(len(a['regions']), 0)
+        self.assertTrue({r['id'] for r in a['regions']}.isdisjoint(r['id'] for r in b['regions']))
+        self.assertEqual(self.http.call_count, http_calls)
+        self.assertEqual(self.cli('job', 'status', '2'), job)
         with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
             self.cli('job', 'authorize-transfer', '2', first['evidence_id'])
 

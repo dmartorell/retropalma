@@ -145,6 +145,20 @@ Cada intento consume una herramienta y hasta dos llamadas HTTP a coste remoto ce
 
 En `check14.tiO4oqaN`, independiente de #13, las dos búsquedas consumieron 28.573 bytes en 4,461 s y encontraron tres fichas. Se verificaron aparte las capacidades WMS 1.3.0 de las capas `foto1968` y `foto1973` de IDEmallorca y `0` del servicio `GOIB_Ortofoto_1984_IB` de IDEIB. Las tres anunciaron PNG y EPSG:4326. IDEIB declaró máximos de 4096 × 4096 e IDEmallorca no declaró máximos. Sin autorización documentada, se bloqueó la adquisición: cero `GetMap` reales. La aceptación efectiva del tamaño y la cobertura quedan sin comprobar.
 
+### Regiones georreferenciadas (#20)
+
+```bash
+rp job regions 1 42 --tile-size 256
+rp job regions 1 42 --tile-size 256 --region ID_REGION
+```
+
+Usa el ID del Encargo y el del Candidato con recorte WMS confirmado. El comando verifica el permiso de adquisición, la pertenencia al Encargo y el SHA-256 del original. Devuelve metadatos, no imágenes. No requiere red, no consume llamadas ni presupuesto del Encargo y no modifica el Catálogo ni el original. Tampoco concede permisos de análisis, derivados, transferencia o publicación.
+
+- `window = [columna, fila, ancho, alto]` usa píxeles del PNG original. El origen es la esquina superior izquierda `(0, 0)`, las columnas crecen hacia el este y las filas hacia el sur. Los bordes derecho e inferior se excluyen. El centro del píxel `(c, f)` está en `(c + 0.5, f + 0.5)`.
+- La cuadrícula se recorre por filas, de izquierda a derecha. `--tile-size` es el lado máximo en píxeles (256 por defecto) y las últimas ventanas se acortan si la dimensión no es divisible. Se comprueba un máximo de 4096 ventanas antes de filtrar. No se redimensiona ni se añade relleno. `view_to_original` en orden GDAL solo aplica el desplazamiento de la ventana. `grid.transform` lleva los píxeles originales a `bbox_xy` en EPSG:4326 (longitud, latitud), no en el orden latitud, longitud de la petición WMS. Esto describe la cuadrícula de salida, no la precisión ni la resolución nativa.
+- La región solo contiene píxeles cuya celda completa queda dentro del polígono aprobado. Se excluyen los que tocan el límite, los agujeros y las ventanas sin píxeles incluidos. Para inspeccionarla, abre `blobs/SHA256` y localiza `window`. `included_spans` enumera, por fila local, intervalos de columnas `[inicio, fin)` que se pueden localizar. Todo lo demás queda fuera, aunque esté dentro de `bbox_xy`. La envolvente de una ventana no describe la geometría de un objeto ni acredita presencia o ausencia histórica.
+- Para reanudar #17, conserva el Encargo, Candidato, tamaño e ID de región. Repetir la partición de la misma adquisición con los mismos parámetros devuelve el mismo orden e IDs. Dos adquisiciones que compartan SHA-256 no comparten IDs. El backend resuelve los IDs en la partición solicitada y `Region.locate` rechaza coordenadas en píxeles excluidos. Si un adaptador posterior cambia tamaño o añade relleno, debe conservar su transformación inversa a píxeles originales y aplicar la exclusión antes de utilizar una ubicación. Generar estas regiones no ejecuta #17.
+
 ### Evaluación visual local (#19)
 
 ```python

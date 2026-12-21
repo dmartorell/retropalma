@@ -2,7 +2,7 @@
 
 **Estado:** especificación aprobada
 
-**Fecha:** 20 de diciembre de 2026
+**Revisión:** 21 de diciembre de 2026 · ampliación visual tras [#13](../../research/FMM/veredicto-0a-13.md)
 
 **Issue canónico:** [#1 — Fase 0A: validar el PoC de Retropalma Research](https://github.com/dmartorell/retropalma/issues/1)
 
@@ -72,6 +72,12 @@ El fixture valida de forma determinista catálogo, trazabilidad, herramientas, r
 La geometría es una entrada revisable, no una conclusión histórica. El agente debe seguir buscando variantes lingüísticas o históricas del nombre, calles colindantes y posibles cambios de trazado.
 
 Antes de la ejecución evaluada se preparará una línea base manual pequeña e independiente. El agente no recibirá directamente sus resultados. La línea base no pretende ser exhaustiva: sirve para comprobar hallazgos relevantes, tratamiento de fechas y ausencia de conclusiones incompatibles.
+
+### 3.3 Siguiente piloto: interpretación visual sin texto obligatorio
+
+El segundo piloto encontró tres fichas, no tres imágenes utilizables. Priorizar recortes WMS de IDEmallorca (1973 y contraste de 1968) e IDEIB (1984 nominal, con menciones a 1989–90). No exigir un expediente escrito, las tres capas ni un año exacto para iniciar el análisis. El texto autorizado sigue siendo complementario para contrastar nombres, usos y fechas. Una fecha nominal no fecha el fotograma local ni permite inferir vigencia durante una década.
+
+Usar al menos una imagen real autorizada para evaluar el modelo en FMM. Si falta, registrar el bloqueo, mantener la evaluación de FMM como no evaluable para el modelo y buscar otra imagen con permisos. Un control sintético o una prueba en otra zona no acreditan cobertura de FMM. No abrir la referencia ni los informes anteriores al agente. Congelar catálogo, pasos y Propuestas antes del contraste humano.
 
 ## 4. Persistencia y artefactos
 
@@ -159,7 +165,7 @@ El primer modelo real solo necesita:
 - salida estructurada;
 - llamadas a herramientas.
 
-El análisis multimodal de fotografías y planos se aplaza.
+La vertical 6 añade una capacidad opcional de imagen al contrato neutral. El adaptador multimodal local recibe píxeles reales de un recorte autorizado y devuelve Propuestas estructuradas o indica que no puede resolver la lectura. No basta con interpretar la ficha, el nombre de la capa o una descripción textual. Los adaptadores solo textuales y el modo manual siguen operativos.
 
 ### 7.2 Selección del modelo real
 
@@ -173,6 +179,8 @@ La elección se realizará después de completar la vertical simulada. Se compar
 - disponibilidad real de credenciales.
 
 0A no se considera completamente aprobada hasta ejecutar al menos un modelo real. Si ninguno es viable, el flujo manual continúa, pero la limitación queda registrada.
+
+La puerta visual probará un modelo multimodal real en el M1 con imágenes de control propias, sin red durante la inferencia ni coste remoto. Registrar licencia, versión, configuración, resolución efectiva, memoria, latencia y errores. Variar los píxeles manteniendo instrucciones y metadatos para comprobar que el modelo responde a la imagen. Si no hay opción viable, documentar la limitación y continuar manualmente sin declarar validada la capacidad visual.
 
 ### 7.3 Intercambiabilidad exigida en 0A
 
@@ -219,6 +227,8 @@ Una fuente con derechos sin resolver puede registrarse como referencia. Mientras
 
 Solo se conservan sus metadatos públicos, URL y restricciones conocidas.
 
+Para imágenes, comprobar por capa y por uso los permisos de adquisición, análisis local y conservación de interpretaciones, derivados y publicación. Registrar fuente del permiso, licencia y atribución. `job crop` de #14 registra `restricted` con `local_research`: no basta para proponer. Exigir autorización adicional verificable para el análisis y las Propuestas internas, sin relajar la denegación general de material restringido. Revalidar derechos en cada uso, incluida la reanudación. Una revisión favorable no autoriza publicar. Sin permiso de publicación de los datos resultantes, excluirlos del Snapshot. No enviar imágenes a modelos remotos en esta vertical.
+
 Política predeterminada para modelos remotos:
 
 - metadatos públicos y texto autorizado: permitidos;
@@ -255,6 +265,8 @@ La CLI permite:
 
 Corregir una propuesta crea una decisión de revisión y conserva la propuesta original. Ninguna propuesta entra en un snapshot sin revisión humana.
 
+Cada Propuesta visual debe permitir al revisor localizar la región sobre el recorte recibido: ID y SHA-256 de Evidencia, capa de origen, cuadrícula y CRS, región en píxeles, sector, fecha con su precisión, modelo y versión, rasgo visible, interpretación, justificación e incertidumbre. El backend valida la pertenencia al Encargo y al polígono, no solo a la envolvente WMS. Conserva la transformación si cambia la resolución. Una superficie clara no acredita un solar vacío, una cubierta no identifica el uso de un edificio y una imagen ilegible no prueba ausencia. Registrar los Huecos explícitamente.
+
 Categorías de evaluación:
 
 - aceptada sin cambios;
@@ -282,7 +294,8 @@ Los nombres pueden ajustarse sin ampliar el alcance. No se añaden comandos de R
 
 El flujo solo es técnicamente válido si cumple todos estos invariantes:
 
-- cada evidencia conserva origen, hash y estado de derechos;
+- cada evidencia conserva origen y derechos, con hash del contenido adquirido o hash nulo para una mera referencia;
+- toda Propuesta visual permite comprobar la región en la imagen autorizada y distinguir lectura de inferencia;
 - cada propuesta referencia evidencias y una justificación;
 - ninguna propuesta entra en el snapshot sin una decisión humana;
 - los valores desconocidos permanecen explícitamente desconocidos;
@@ -305,6 +318,7 @@ La utilidad documental de FMM se decide por separado. Puede concluir:
 - **Contrato:** adaptadores de modelos, búsqueda y herramientas.
 - **Integración offline:** fixture completo desde encargo hasta snapshot.
 - **Regresión:** exportaciones e invariantes del snapshot del fixture.
+- **Visual offline:** recorrer la CLI con recortes sintéticos, adaptador simulado y sin Evidencias textuales. Probar abstención, fechas ambiguas, regiones fuera del polígono, permisos revocados, pausa, revisión y publicación permitida o denegada. Mantener los contratos textuales.
 - **Piloto vivo:** FMM fuera de CI, con red y resultados variables.
 - **Seguridad:** argumentos inválidos, URLs no permitidas, límites, material restringido e instrucciones maliciosas en contenido externo.
 
@@ -360,7 +374,15 @@ Las pruebas automáticas no dependen de Internet ni de APIs comerciales.
 - reanudación con otro adaptador o modo manual;
 - pruebas simuladas para los proveedores restantes.
 
-**Salida:** veredicto técnico final de 0A.
+**Salida:** veredicto técnico del flujo inicial.
+
+### Vertical 6 — Interpretación visual revisable
+
+- En paralelo, verificar permisos por capa y probar el modelo local con imágenes propias.
+- Integrar recortes de #14, validación, revisión y exclusión de datos no publicables. Demostrar el flujo sin documentos textuales.
+- Repetir el piloto ciego fuera de CI con material autorizado. Comparar con la muestra, #10 y #13 por fuente, sector, capa y periodo, distinguiendo descubrimiento de fichas, análisis de imágenes y Observaciones aprovechables.
+
+**Salida:** tres veredictos y decisión de cierre según §17. Publicar Snapshot solo si hay Observaciones revisadas con derechos suficientes. No exigir una conclusión positiva ni una reconstrucción completa.
 
 Cada vertical debe funcionar de extremo a extremo antes de iniciar la siguiente.
 
@@ -369,7 +391,7 @@ Cada vertical debe funcionar de extremo a extremo antes de iniciar la siguiente.
 - interfaz web y FastAPI;
 - PostgreSQL/PostGIS;
 - Blender y Render;
-- OCR y análisis multimodal;
+- OCR, análisis visual general de documentos y comparación raster automática;
 - georreferenciación automática;
 - segmentación y vectorización automática;
 - conectores exhaustivos por archivo;
@@ -398,7 +420,7 @@ Debe incluir:
 - catálogo SQLite y almacenamiento de contenidos;
 - fixture sintético y pruebas offline;
 - contrato neutral y adaptador simulado;
-- un modelo real y un buscador real probados;
+- un modelo real y un buscador real probados, más resultados de la puerta multimodal y del piloto visual o bloqueo documentado;
 - revisión humana y snapshot inmutable;
 - catálogo, evidencias e informe del piloto FMM;
 - evaluación técnica, documental, de rendimiento y coste;

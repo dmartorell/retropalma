@@ -46,6 +46,12 @@ rp job search 1 --provider commons --public-query 'Francesc Martí i Mora'
 
 En #10 se ejecutó `rp job run 1 --model local --gguf "$RETROPALMA_GGUF" > results/original.json` sin Evidencias adquiridas. El modelo priorizó un hueco. Conservar SQLite y seguir los pasos 3 y 4 antes de consultar el [veredicto de 0A](veredicto-0a.md).
 
+## Próximo piloto visual (plan de 0A, aún no implementado)
+
+La [vertical 6](../../docs/specs/phase-0a-research-poc.md#vertical-6--interpretación-visual-revisable) sustituye la recomendación de esperar un expediente textual de 1973. El texto es opcional. Los informes #10 y #13 se conservan como resultados históricos.
+
+Comprobar por separado adquisición, análisis local, conservación de interpretaciones y publicación. Los [recortes WMS de #14](../../README.md#recortes-wms-del-área-aprobada-14) no habilitan por sí solos Propuestas. Sin imágenes autorizadas, registrar el bloqueo y no puntuar al modelo sobre fichas. Con ellas, seguir el protocolo ciego en una carpeta nueva, conservar la región de cada lectura sobre la imagen y revisar cada Propuesta antes de considerar un Snapshot.
+
 ## Propuestas sobre texto autorizado (#12)
 
 En un intento nuevo, antes de `run`, importar texto con `rp job import 1 --file RUTA --authorize` o adquirir un Candidato de Commons con `rp job acquire 1 ID_CANDIDATO --authorize` solo tras verificar su autorización. Ni una ficha pública ni un permiso local habilitan la transferencia remota.

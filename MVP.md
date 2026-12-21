@@ -2,7 +2,7 @@
 
 **Creación:** 19 de diciembre de 2026
 
-**Última revisión:** 20 de diciembre de 2026 (v0.4 de la especificación)
+**Última revisión:** 21 de diciembre de 2026 (v0.5 de la especificación)
 
 **Estado:** definición del MVP revisada; implementación, adquisición de datos y validación audiovisual pendientes.
 
@@ -12,7 +12,9 @@
 
 Documento maestro que consolida las decisiones, investigación, propuestas técnicas, fuentes, limitaciones y objetivos tratados durante la conversación de definición. No es una transcripción literal: organiza toda la información relevante del proyecto y distingue las decisiones confirmadas de las hipótesis de trabajo.
 
-**Cambios de esta revisión:** se prioriza la creación y prueba del agente especializado de Retropalma Research como primera fase del plan. Su arquitectura será agnóstica de modelo y proveedor (OpenAI, Anthropic, Google Gemini, modelos locales y futuros proveedores). Se conserva el referente audiovisual, el flujo híbrido de documentación, la prueba visual temprana posterior al piloto de Research y la separación Research–Render. Sin servicios de pago obligatorios. Se confirma el alcance del primer piloto documental: FMM, buffer inicial de 300 m, periodo objetivo 1970–1980 y contraste 1965–1985. El año y zona del primer vuelo siguen abiertos.
+**Cambios de esta revisión:** 0A prioriza interpretar imágenes cartográficas autorizadas con un modelo multimodal local y revisión humana. La documentación textual es complementaria, no un requisito de avance.
+
+**Revisión anterior:** se prioriza la creación y prueba del agente especializado de Retropalma Research como primera fase del plan. Su arquitectura será agnóstica de modelo y proveedor (OpenAI, Anthropic, Google Gemini, modelos locales y futuros proveedores). Se conserva el referente audiovisual, el flujo híbrido de documentación, la prueba visual temprana posterior al piloto de Research y la separación Research–Render. Sin servicios de pago obligatorios. Se confirma el alcance del primer piloto documental: FMM, buffer inicial de 300 m, periodo objetivo 1970–1980 y contraste 1965–1985. El año y zona del primer vuelo siguen abiertos.
 
 ## 1. Visión
 
@@ -783,11 +785,12 @@ Antes de implementar el motor 3D, validar que podemos automatizar una investigac
 3. Implementar búsqueda/consulta de fuentes, descarga autorizada, clasificación/documentación e informe. Añadir herramientas GIS iniciales e importar resultados externos. El agente debe poder investigar, adaptarse a resultados y conservar evidencia, sin inventar fuentes.
 4. Preparar y ejecutar el piloto FMM 1970–1980, entorno de 300 m y contraste 1965–1985 (a partir de los apartados 6.6–6.7), compararlo con investigación manual, revisar identificaciones y fechas, documentar huecos, tiempos y recursos. La fecha del vuelo sigue abierta.
 5. Probar la sustitución de proveedor con el mismo encargo y continuar desde el mismo catálogo/checkpoint. Preparar adaptadores OpenAI, Anthropic, Google y local, con pruebas de contrato. Realizar pruebas reales según claves y presupuesto autorizados; documentar limitaciones. No exigir una contratación para avanzar al siguiente hito.
-6. Consolidar resultados en un catálogo reutilizable y un primer snapshot revisado de datos que puedan alimentar el prototipo visual. Evaluar qué fuentes/capas automatizar o completar manualmente.
+6. Probar un modelo multimodal local con imágenes de control y verificar en paralelo los permisos de las capas cartográficas. Repetir el piloto con recortes autorizados sin exigir expedientes textuales. Localizar cada rasgo visible sobre su imagen, separar inferencias y conservar las incertidumbres.
+7. Consolidar el catálogo y publicar un primer snapshot solo con Observaciones revisadas y autorizadas para publicación. Evaluar qué fuentes/capas automatizar o completar manualmente.
 
 **Criterios de salida:** agente usable por CLI con un modelo operativo, herramientas propias que guarden resultados verificables, recuperación de tareas, separación de evidencias y estimaciones, exportación legible, flujo manual sin coste comercial y una demostración inicial de intercambiabilidad entre adaptadores. Verificar la utilidad real mediante el piloto, incluyendo la ausencia de fuentes si es el resultado de la investigación. Si el modelo local no alcanza la calidad requerida, evaluar alternativas gratuitas/externas y mantener importación manual; decidir con el usuario cualquier prueba de API que genere costes. No aplazar indefinidamente la fase visual por documentación no disponible.
 
-**Entregable:** prototipo Research, adaptadores y pruebas iniciales, carpeta/catálogo/informe del piloto (FMM si resulta viable), evaluación por calidad, rendimiento y coste, lista de mejoras y snapshot provisional. La compatibilidad funcional de OpenAI, Anthropic y Google es objetivo del MVP, aunque la primera prueba real puede utilizar un único modelo disponible.
+**Entregable:** prototipo Research, adaptadores y pruebas iniciales, carpeta/catálogo/informe del piloto (FMM si resulta viable), evaluación por calidad, rendimiento y coste, lista de mejoras y snapshot provisional si hay Observaciones aptas. La compatibilidad funcional de OpenAI, Anthropic y Google es objetivo del MVP, aunque la primera prueba real puede utilizar un único modelo disponible.
 
 ### Fase 0B — Viabilidad del render y prueba audiovisual temprana
 
@@ -965,6 +968,8 @@ Estructura orientativa; adaptar tras la prueba técnica para evitar duplicidad e
 - [ ] Ejecutar investigación piloto FMM 1970–1980, entorno de 300 m y contraste 1965–1985, y exportar catálogo, fuentes verificables, huecos e informe.
 - [ ] Revisar una muestra de hallazgos, comparar con investigación manual, medir utilidad, coste y tiempos.
 - [ ] Cambiar de adaptador y continuar un encargo sin alterar herramientas ni datos; documentar APIs reales verificadas y las pendientes de credenciales.
+- [ ] Validar un modelo multimodal en M1 con imágenes propias y verificar por separado los permisos de IDEmallorca e IDEIB.
+- [ ] Generar y revisar Propuestas visuales trazables sin texto documental y repetir el piloto ciego con imágenes autorizadas.
 - [ ] Seleccionar evidencias útiles para primer snapshot; complementar manualmente o proponer otra fecha/zona.
 
 ### Después — prueba visual (fase 0B)

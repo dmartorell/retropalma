@@ -7,9 +7,9 @@ from .search import Candidate, Fetch
 
 
 CATALOGS = {
-    'idemallorca': ('https://ide.conselldemallorca.net/imgsrv', 'cim', r'foto\d{4}', 'ImageServer'),
+    'idemallorca': ('https://ide.conselldemallorca.net/imgsrv', 'cim', r'foto([0-9]{4})', 'ImageServer'),
     'ideib': ('https://ideib.caib.es/geoserveis', 'imatges',
-              r'GOIB_(?:Ortofoto|Foto)_\d{4}_[A-Za-z0-9_]+', 'MapServer'),
+              r'GOIB_(?:Ortofoto|Foto)_([0-9]{4})_[A-Za-z0-9_]+', 'MapServer'),
 }
 BBox = tuple[float, float, float, float]
 Periods = dict[str, list[int]]
@@ -27,6 +27,8 @@ def _extent(xml: bytes) -> BBox:
 
 
 def _years(text: str) -> list[int]:
+    # Strip calendar months before interpreting abbreviated year ranges such as 1989-90.
+    text = re.sub(r'(?<!\d)(\d{4})[-/](?:0[1-9]|1[0-2])(?:[-/]\d{2})?(?!\d)', r'\1', text)
     years = set()
     for first, last in re.findall(r'(?<!\d)((?:18|19|20)\d\d)(?!\d)(?:\s*[-–/]\s*(\d{4}|\d{2})(?!\d))?', text):
         years.add(int(first))
@@ -57,9 +59,10 @@ class Maps:
                 raise ValueError('Listado de servicios inválido')
             for service in services:
                 name = service['name']
-                if service['type'] != kind or not re.fullmatch(folder + '/' + pattern, name):
+                match = re.fullmatch(folder + '/' + pattern, name)
+                if service['type'] != kind or not match:
                     continue
-                nominal = _years(name)[0]
+                nominal = int(match[1])
                 period = self._period(nominal)
                 if not period:
                     continue

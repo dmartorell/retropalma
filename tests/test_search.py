@@ -46,13 +46,14 @@ class MapsContract(unittest.TestCase):
                 return json.dumps(directory).encode()
             if 'WMSServer' in url:
                 return bounds(3 if '1978' in url else 2)
-            return json.dumps({'title': 'Vuelo 1976', 'description': 'Aerial survey 1976'}).encode()
+            return json.dumps({'title': 'Vuelo 1976', 'description': 'Aerial survey 1976-05-12'}).encode()
 
         provider: search.SearchProvider = maps.Maps('idemallorca', (2.6, 39.5, 2.7, 39.6),
                                                        {'principal': [1970, 1980]})
         items = provider.search('fmm-v1', fetch)
         self.assertEqual([item.title for item in items], ['Vuelo 1976'])
         self.assertFalse(any('1950' in url for url in requests))
+        self.assertEqual(items[0].metadata['years_mentioned'], [1976])
         self.assertEqual(items[0].metadata['period'], 'principal')
         self.assertEqual(items[0].metadata['bbox'], [2, 39, 4, 40])
         with self.assertRaises(ValueError):

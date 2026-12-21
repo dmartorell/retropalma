@@ -118,6 +118,21 @@ def _scan_row(width: int, row: int, edges: list[tuple[Point, Point]]) -> list[Sp
     return [m.span() for m in re.finditer(rb'\x01+', mask)]
 
 
+def _local_axis(world: float, pixel: float, origin: float, step: float, offset: int) -> float:
+    if not math.isfinite(pixel):
+        raise ValueError('Píxel excluido o fuera de la región')
+    nearest = round(pixel)
+    edge = origin + step * nearest
+    local_edge = float(nearest - offset)
+    # Use the forward transform's representable boundary, not a tolerance that
+    # could move a distinct geographic coordinate into an included pixel.
+    if world == edge:
+        return local_edge
+    if (world < edge) == (step > 0):
+        return min(pixel - offset, math.nextafter(local_edge, -math.inf))
+    return max(pixel - offset, math.nextafter(local_edge, math.inf))
+
+
 @dataclass(frozen=True)
 class Region:
     id: str
@@ -139,8 +154,10 @@ class Region:
         if not _numbers((lon, lat), 2) or not (-180 <= lon <= 180 and -90 <= lat <= 90):
             raise ValueError('Coordenada geográfica inválida')
         x, y, _, _ = self.window
-        col, row = self._grid.to_pixel(lon, lat)
-        local = col - x, row - y
+        grid = self._grid
+        col, row = grid.to_pixel(lon, lat)
+        local = (_local_axis(lon, col, grid.west, grid.dx, x),
+                 _local_axis(lat, row, grid.north, grid.dy, y))
         self.locate(*local)
         return local
 

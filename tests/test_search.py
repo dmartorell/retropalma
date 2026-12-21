@@ -1,7 +1,9 @@
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 import hashlib
 from io import BytesIO, StringIO
 import json
+import math
+import sqlite3
 import sys
 from typing import Any
 from pathlib import Path
@@ -10,7 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
-from retropalma import __main__, maps, search
+from retropalma import __main__, maps, regions, search
 from retropalma.local import LocalModel
 
 
@@ -345,6 +347,34 @@ class SearchCLI(unittest.TestCase):
         self.assertEqual(self.cli('job', 'status', '2'), job)
         with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
             self.cli('job', 'authorize-transfer', '2', first['evidence_id'])
+
+    def test_region_round_trip_preserves_half_open_pixel_edges(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        args = self.map_candidate()
+        self.reply.side_effect = [Response(capabilities('foto1979')), Response(png())]
+        self.cli(*args)
+        with closing(sqlite3.connect(self.workspace / 'catalog.sqlite3')) as db:
+            db.row_factory = sqlite3.Row
+            region, = regions.open_regions(db, self.workspace, 2, int(args[3]), tile_size=1024).regions
+
+        lat = 39.589297759179686
+        west, east = 2.6320934546875, 2.63273936953125
+        with self.subTest(edge='included'):
+            self.assertEqual(region.locate(216, 1.5), (west, lat))
+            col, row = region.pixel(west, lat)
+            self.assertEqual(col, 216)
+            self.assertAlmostEqual(row, 1.5)
+        with self.subTest(edge='excluded'), self.assertRaisesRegex(ValueError, 'Píxel excluido'):
+            region.pixel(east, lat)
+        with self.subTest(edge='inside by one ulp'):
+            self.assertLess(region.pixel(math.nextafter(east, west), lat)[0], 260)
+        with self.subTest(edge='outside by one ulp'), self.assertRaisesRegex(ValueError, 'Píxel excluido'):
+            region.pixel(math.nextafter(west, -math.inf), lat)
+        north = 39.589304539453124
+        self.assertEqual(region.locate(216, 1), (west, north))
+        self.assertEqual(region.pixel(west, north), (216, 1))
+        with self.assertRaisesRegex(ValueError, 'Píxel excluido'):
+            region.pixel(west, math.nextafter(north, math.inf))
 
     def test_incompatible_layer_never_requests_map(self) -> None:
         self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')

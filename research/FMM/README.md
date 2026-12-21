@@ -44,7 +44,24 @@ rp job create --fmm input > results/create.json
 rp job search 1 --provider commons --public-query 'Francesc Martí i Mora'
 ```
 
-Revisar los candidatos antes de cerrar. Solo si no hay Evidencias adquiridas, ejecutar `rp job run 1 --model local --gguf "$RETROPALMA_GGUF" > results/original.json`. Esta ruta consulta el catálogo y pide priorizar un hueco. No admite el agente sintético ni analiza originales. No publicar un Snapshot vacío. Conservar SQLite y seguir los pasos 3 y 4 antes de consultar el [veredicto de 0A](veredicto-0a.md).
+En #10 se ejecutó `rp job run 1 --model local --gguf "$RETROPALMA_GGUF" > results/original.json` sin Evidencias adquiridas. El modelo priorizó un hueco. Conservar SQLite y seguir los pasos 3 y 4 antes de consultar el [veredicto de 0A](veredicto-0a.md).
+
+## Propuestas sobre texto autorizado (#12)
+
+En un intento nuevo, antes de `run`, importar texto con `rp job import 1 --file RUTA --authorize` o adquirir un Candidato de Commons con `rp job acquire 1 ID_CANDIDATO --authorize` solo tras verificar su autorización. Ni una ficha pública ni un permiso local habilitan la transferencia remota.
+
+```sh
+rp job run 1 --model local --gguf "$RETROPALMA_GGUF" > results/original.json
+rp job status 1
+# Solo si la pausa se debe al límite de llamadas al modelo:
+rp job resume 1 --model local --gguf "$RETROPALMA_GGUF" --model-calls 40 > results/resumed.json
+```
+
+El adaptador local procesa una Evidencia por turno, sin títulos ni metadatos visuales. Solo considera texto plano UTF-8, no PDF, imágenes, OCR ni formatos estructurados. Por el contexto limitado de Qwen, ofrece líneas completas de los primeros 1.000 caracteres y solicita una cita por original. Una línea larga sin salto dentro del límite puede quedar fuera. El backend comprueba vínculo al Encargo, derechos, SHA-256, cita literal, año dentro de una ventana y sector presente en la cita. La justificación distingue periodo e incertidumbre. La pertinencia, la precisión de la fecha y la interpretación del lugar requieren revisión humana. Sin Propuestas válidas, el modelo prioriza un hueco, no una ausencia histórica.
+
+Tras cerrar la recogida, revisar con `rp proposal review ID accept --reason MOTIVO` o `correct` (con `--claim`), `reject` o `unresolvable`. Para una Observación, indicar `--uncertainty` cuando corresponda. `rp snapshot publish 1 --crs EPSG:4326` comprueba de nuevo las Evidencias y exige al menos una Observación aceptada o corregida. No usar el CRS de cálculo del buffer.
+
+Comprobación local fuera de CI, 21-12-2026 UTC: `RETROPALMA_GGUF` con Qwen2.5-0.5B-Instruct-Q4_K_M y `llama-cpp-python` 0.3.38. `test_fmm_local_resumes_with_a_verified_quote` ejecutó el adaptador real con un texto de control, pausa tras consultar el catálogo y reanudación hasta una Propuesta pendiente. Es una comprobación técnica, no documentación histórica ni un nuevo piloto.
 
 ## Revisión de Propuestas
 

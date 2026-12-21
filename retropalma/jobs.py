@@ -8,7 +8,7 @@ import sqlite3
 from time import monotonic
 from typing import Any, Iterator
 
-from . import catalog, maps, search, wms
+from . import catalog, fmm, maps, search, wms
 from .fixture import Document
 from .model import Inference, MeteredModel, RemoteModel, RemoteRequest, Step, ToolCall
 
@@ -400,6 +400,12 @@ def _set_state(db: sqlite3.Connection, job_id: int, target: str, **detail: objec
     _record(db, job_id, status=target, **detail)
 
 
+def _check_transfer_scope(db: sqlite3.Connection, job_id: int, evidence_id: str) -> None:
+    if fmm_scope(db, job_id) and not db.execute(
+            'SELECT 1 FROM candidate WHERE job_id = ? AND evidence_id = ?', (job_id, evidence_id)).fetchone():
+        raise ValueError('Transferencia denegada: Evidencia ajena al encargo FMM')
+
+
 def authorize_transfer(db: sqlite3.Connection, job_id: int, evidence_id: str) -> None:
     """Operator action, deliberately not a model tool."""
     with db:
@@ -407,6 +413,7 @@ def authorize_transfer(db: sqlite3.Connection, job_id: int, evidence_id: str) ->
         state = _job_state(db, job_id)
         if state not in ('pending', 'paused_limit', 'failed'):
             raise ValueError(f'No se puede autorizar una transferencia desde {state}')
+        _check_transfer_scope(db, job_id, evidence_id)
         evidence = catalog.reusable(db, evidence_id)
         if evidence is None:
             raise ValueError(f'Evidencia no autorizada: {evidence_id}')
@@ -437,6 +444,7 @@ TOOLS = {
     'import_fixture': _Tool(set()),
     'list_evidence': _Tool(set()),
     'propose': _Tool({'claim', 'justification', 'evidence'}),
+    'propose_text': _Tool({'claim', 'justification', 'evidence', 'date', 'sector', 'uncertainty'}),
     'replan': _Tool({'reason'}),
 }
 
@@ -450,13 +458,21 @@ def _execute(db: sqlite3.Connection, workspace: Path, job_id: int,
     args = call.arguments
     if not isinstance(args, dict) or args.keys() != TOOLS[call.tool].arguments:
         return {'error': 'Argumentos inválidos'}
-    if fmm_scope(db, job_id):
-        if call.tool == 'list_evidence':
-            linked = {c['evidence_id'] for c in candidates(db, job_id)}
-            return {'evidence': [item for item in catalog.list_evidence(db)
-                                 if item['id'] in linked and item['rights'] == 'cleared']}
-        if call.tool != 'replan':
-            return {'error': 'Herramienta no autorizada para la revisión de huecos FMM'}
+    scope = fmm_scope(db, job_id)
+    if scope and call.tool not in ('list_evidence', 'propose_text', 'replan'):
+        return {'error': 'Herramienta no autorizada para FMM'}
+    if call.tool == 'propose_text':
+        if not scope or not fmm.valid_fields(args):
+            return {'error': 'Propuesta textual inválida'}
+        ref = args['evidence']
+        content = fmm.text(db, workspace, job_id, ref)
+        if not content:
+            return {'error': 'Evidencia textual no autorizada para el encargo'}
+        try:
+            rationale = fmm.justification(content, args, scope['periodos_inclusivos'])
+        except ValueError as exc:
+            return {'error': str(exc)}
+        args = dict(claim=args['claim'], justification=rationale, evidence=[ref])
     match call.tool:
         case 'import_fixture':
             before = db.execute('SELECT COUNT(*) FROM evidence').fetchone()[0]
@@ -469,9 +485,12 @@ def _execute(db: sqlite3.Connection, workspace: Path, job_id: int,
                 return {'error': 'La replanificación necesita un motivo'}
             return {'replanned': True}
         case 'list_evidence':
+            if scope:
+                refs = dict.fromkeys(c['evidence_id'] for c in candidates(db, job_id) if c['evidence_id'])
+                return {'evidence': [{'id': ref} for ref in refs if fmm.text(db, workspace, job_id, ref)]}
             return {'evidence': [item for item in catalog.list_evidence(db)
                                  if item['rights'] in ('cleared', 'reference_only')]}
-        case 'propose':
+        case 'propose' | 'propose_text':
             for key in ('claim', 'justification'):
                 text = args[key]
                 if not isinstance(text, str) or not text.strip():
@@ -590,6 +609,7 @@ def _transfer_event(db: sqlite3.Connection, job_id: int, model: RemoteModel,
 
 def _remote_request(db: sqlite3.Connection, workspace: Path, job_id: int,
                     model: RemoteModel, history: list[Step]) -> RemoteRequest:
+    _check_transfer_scope(db, job_id, model.evidence_id)
     row = db.execute('''
         SELECT e.sha256 FROM reusable_evidence e JOIN transfer_grant g
           ON g.evidence_id = e.id AND g.sha256 = e.sha256
@@ -610,7 +630,25 @@ def _remote_request(db: sqlite3.Connection, workspace: Path, job_id: int,
     return RemoteRequest(model.evidence_id, original, tools)
 
 
-def _local_history(db: sqlite3.Connection, history: list[Step]) -> Iterator[Step]:
+def _local_history(db: sqlite3.Connection, workspace: Path, job_id: int, history: list[Step]) -> Iterator[Step]:
+    if history and fmm_scope(db, job_id):
+        # Only the next original enters memory for inference, never the durable checkpoint.
+        attempted = [s.call.arguments.get('evidence') for s in history
+                     if s.call.tool == 'propose_text' and isinstance(s.call.arguments, dict)]
+        sources = []
+        rows = history[0].result.get('evidence')
+        if isinstance(rows, list):
+            for row in rows:
+                ref = row['id']
+                if ref not in attempted and (content := fmm.text(db, workspace, job_id, ref)):
+                    sources.append({'id': ref, 'text': content})
+                    break
+        yield Step(ToolCall('list_evidence', {}), {'evidence': sources})
+        # Never replay quotes or reasons after their source may have been restricted.
+        for step in history[1:]:
+            result = {k: v for k, v in step.result.items() if k in ('proposal_id', 'replanned')}
+            yield Step(ToolCall(step.call.tool, {}), result)
+        return
     # A restriction may have been added since list_evidence was checkpointed.
     for step in history:
         rows = step.result.get('evidence')
@@ -622,7 +660,7 @@ def _local_history(db: sqlite3.Connection, history: list[Step]) -> Iterator[Step
             yield step
 
 
-def _ask_model(db: sqlite3.Connection, job_id: int, model: Inference,
+def _ask_model(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inference,
                checkpoint: _Checkpoint, history: list[Step], request: RemoteRequest | None,
                cost_micros: int) -> None:
     # The reservation is already durable. Leave SQLite free for cancellation during inference.
@@ -633,7 +671,7 @@ def _ask_model(db: sqlite3.Connection, job_id: int, model: Inference,
             assert request is not None
             call = model.invoke(request)
         else:
-            call = model.next_call(tuple(_local_history(db, history)))
+            call = model.next_call(tuple(_local_history(db, workspace, job_id, history)))
         checkpoint.pending = _encode_call(call)
     except Exception as exc:
         # Remote errors can quote request contents or credentials.
@@ -700,7 +738,7 @@ def _drive(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inferenc
                 checkpoint.pending = None
                 checkpoint.save(db, job_id)
                 gap = (fmm_scope(db, job_id) is not None
-                       and any(step.result.get('evidence') == [] for step in history)
+                       and any('evidence' in step.result for step in history)
                        and any(step.result.get('replanned') for step in history))
                 _set_state(db, job_id, 'waiting_for_review' if proposed or gap else 'failed')
                 return
@@ -709,7 +747,7 @@ def _drive(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inferenc
         if error is not None:
             raise error
         if pending is None:
-            _ask_model(db, job_id, model, checkpoint, history, request, model_cost_micros)
+            _ask_model(db, workspace, job_id, model, checkpoint, history, request, model_cost_micros)
 
 
 def _start(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inference,

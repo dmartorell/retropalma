@@ -1,4 +1,5 @@
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 from io import BytesIO, StringIO
 import json
 import sys
@@ -6,10 +7,11 @@ from typing import Any
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from retropalma import __main__, maps, search
+from retropalma.local import LocalModel
 
 
 URL = 'https://upload.wikimedia.org/wikipedia/commons/f/ff/Palma_de_Mallorca%2C_1928.png'
@@ -107,6 +109,145 @@ class SearchCLI(unittest.TestCase):
         with patch.object(sys, 'argv', argv), redirect_stdout(StringIO()) as output:
             __main__.main()
         return json.loads(output.getvalue())
+
+    def local_adapter(self, *answers: dict[str, Any]) -> Mock:
+        weights = self.workspace / 'model.gguf'
+        weights.write_bytes(b'controlled')
+        self.local = ('--model', 'local', '--gguf', str(weights))
+        digest = patch.object(LocalModel, 'digest', hashlib.sha256(b'controlled').hexdigest())
+        digest.start()
+        self.addCleanup(digest.stop)
+        llama = Mock()
+        modules = patch.dict(sys.modules, {'llama_cpp': llama})
+        modules.start()
+        self.addCleanup(modules.stop)
+        generate = llama.Llama.return_value.create_chat_completion
+        generate.side_effect = [dict(usage=dict(prompt_tokens=10, completion_tokens=5), choices=[
+            dict(finish_reason='stop', message=dict(content=json.dumps(answer)))]) for answer in answers]
+        return generate
+
+    def test_fmm_reads_only_linked_text_and_resumes_to_human_review(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input', '--model-calls', '1')
+        for job_id, name, content in [('1', 'other.txt', b'OTRO ENCARGO'),
+                                      ('2', 'foto-secreta.png', b'\x89PNG\x00'),
+                                      ('2', 'acta.txt', b'1975: taller en el sector norte.')]:
+            path = self.workspace / name
+            path.write_bytes(content)
+            job = self.cli('job', 'import', job_id, '--file', str(path), '--authorize')
+        ref = job['candidates'][-1]['evidence_id']
+        generate = self.local_adapter(dict(tool='list_evidence', arguments={}), dict(tool='propose_text', arguments=dict(
+            evidence=ref, date='1975', sector='sector norte', claim='1975: taller en el sector norte.',
+            justification='El acta documenta el taller.', uncertainty='Día desconocido.')), dict(done=True))
+        paused = self.cli('job', 'run', '2', *self.local)
+        self.assertEqual(paused['status'], 'paused_limit')
+        self.assertNotIn('taller', str(paused))
+        result = self.cli('job', 'resume', '2', *self.local, '--model-calls', '3')
+        self.assertEqual(result['status'], 'waiting_for_review')
+        prompts = str(generate.call_args_list)
+        self.assertIn('taller en el sector norte', prompts)
+        for forbidden in ('OTRO ENCARGO', 'foto-secreta', 'parcela 1'):
+            self.assertNotIn(forbidden, prompts)
+        proposal, = result['proposals']
+        self.assertEqual(proposal['evidence'], [ref])
+        for detail in ('1975', 'sector norte', 'Día desconocido'):
+            self.assertIn(detail, proposal['justification'])
+        self.assertEqual(len(self.cli('evidence', 'list')), 3)
+
+    def test_fmm_revocation_on_resume_leaves_only_a_gap(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input', '--model-calls', '1')
+        path = self.workspace / 'source.txt'
+        path.write_text('1978: DOCUMENTO PRIVADO del sector norte.')
+        job = self.cli('job', 'import', '2', '--file', str(path), '--authorize')
+        ref = job['candidates'][0]['evidence_id']
+        generate = self.local_adapter(dict(tool='list_evidence', arguments={}),
+                                      dict(tool='replan', arguments={'reason': 'Buscar actas'}), dict(done=True))
+        self.cli('job', 'run', '2', *self.local)
+        blob = self.workspace / 'blobs' / ref.removeprefix('sha256-')
+        blob.write_bytes(b'altered')
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli('job', 'resume', '2', *self.local, '--model-calls', '4')
+        self.assertEqual(generate.call_count, 1)
+        self.cli('evidence', 'restrict', ref, 'private', '--reason', 'Revocado')
+        job = self.cli('job', 'resume', '2', *self.local)
+        self.assertEqual(job['status'], 'waiting_for_review')
+        self.assertEqual(job['proposals'], [])
+        self.assertNotIn('DOCUMENTO PRIVADO', str(generate.call_args_list))
+        self.assertEqual(job['usage']['replans'], 1)
+
+    def test_fmm_rejects_foreign_references_and_transfer_grants(self) -> None:
+        path = self.workspace / 'other.txt'
+        path.write_text('1978: taller en sector norte.')
+        job = self.cli('job', 'import', '1', '--file', str(path), '--authorize')
+        ref = job['candidates'][0]['evidence_id']
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        self.local_adapter(dict(tool='list_evidence', arguments={}), dict(tool='propose_text', arguments=dict(
+            evidence=ref, date='1978', sector='norte', claim=path.read_text(),
+            justification='Acta', uncertainty='Día desconocido.')), dict(done=True))
+        result = self.cli('job', 'run', '2', *self.local)
+        self.assertEqual(result['proposals'], [])
+        self.assertTrue(any('error' in e.get('result', {}) for e in result['events']))
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli('job', 'authorize-transfer', '2', ref)
+
+    def test_fmm_requires_a_literal_dated_sector_and_rejects_fixture_tools(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        path = self.workspace / 'source.txt'
+        path.write_text('1978: taller en sector norte.\n1990: taller en sector norte.')
+        job = self.cli('job', 'import', '2', '--file', str(path), '--authorize')
+        ref = job['candidates'][0]['evidence_id']
+        args = dict(evidence=ref, claim='1978: taller en sector norte.', date='1978', sector='norte',
+                    justification='Acta', uncertainty='Mes desconocido')
+        invalid = [{'claim': 'Taller permanente en el norte desde 1978.'}, {'sector': 'sur'},
+                   {'uncertainty': ' '}, {'claim': '1990: taller en sector norte.', 'date': '1990'}]
+        self.local_adapter(dict(tool='list_evidence', arguments={}), dict(tool='import_fixture', arguments={}),
+                           *(dict(tool='propose_text', arguments={**args, **change}) for change in invalid),
+                           dict(done=True))
+        job = self.cli('job', 'run', '2', *self.local)
+        self.assertEqual(job['proposals'], [])
+        self.assertEqual(len(self.cli('evidence', 'list')), 1)
+        self.assertEqual(sum('error' in e.get('result', {}) for e in job['events']), 5)
+
+    def test_fmm_reviews_and_publishes_only_verified_observations(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        answers = [dict(tool='list_evidence', arguments={})]
+        refs = []
+        for year in range(1971, 1975):
+            claim = f'{year}: taller en sector norte.'
+            url = f'https://upload.wikimedia.org/wikipedia/commons/a/aa/Acta{year}.txt'
+            job = self.cli('job', 'import', '2', '--url', url)
+            self.reply.side_effect = [Response(claim.encode())]
+            job = self.cli('job', 'acquire', '2', str(job['candidates'][-1]['id']), '--authorize')
+            ref = job['candidates'][-1]['evidence_id']
+            refs.append(ref)
+            answers.append(dict(tool='propose_text', arguments=dict(evidence=ref, claim=claim, date=str(year),
+                                sector='norte', justification='Acta fechada.', uncertainty='Mes desconocido.')))
+        self.local_adapter(*answers, dict(done=True))
+        job = self.cli('job', 'run', '2', *self.local)
+        self.assertEqual(len(job['proposals']), 4)
+        publish = ('snapshot', 'publish', '2', '--crs')
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli(*publish, 'EPSG:4326')
+        for proposal, action in zip(job['proposals'], ('accept', 'correct', 'reject', 'unresolvable')):
+            correction = ['--claim', '1972: local en sector norte.'] if action == 'correct' else []
+            self.cli('proposal', 'review', proposal['id'], action, '--reason', 'Revisión manual', *correction)
+        reviewed = self.cli('job', 'status', '2')['proposals']
+        self.assertEqual([p['decisions'][0]['action'] for p in reviewed],
+                         ['accepted', 'corrected', 'rejected', 'unresolvable'])
+        self.assertEqual(reviewed[1]['claim'], '1972: taller en sector norte.')
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli(*publish, 'EPSG:25831')
+        snapshot = self.cli(*publish, 'EPSG:4326')
+        self.assertEqual((snapshot['area'], snapshot['period'], snapshot['crs']),
+                         ('fmm-area-v1', [1970, 1980], 'EPSG:4326'))
+        self.assertEqual([obs['claim'] for obs in snapshot['observations']],
+                         ['1971: taller en sector norte.', '1972: local en sector norte.'])
+        self.assertEqual(snapshot['rights'], dict.fromkeys(refs[:2], 'cleared'))
+        self.assertEqual(snapshot['hashes']['evidence'], {r: r.removeprefix('sha256-') for r in refs[:2]})
+        self.assertEqual(len(snapshot['gaps']), 1)
+        blob = self.workspace / 'blobs' / snapshot['hashes']['evidence'][refs[0]]
+        blob.write_bytes(b'changed')
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli(*publish, 'EPSG:4326')
 
     def map_candidate(self, provider: str = 'idemallorca') -> list[str]:
         service, kind, layer = (('cim/foto1979', 'ImageServer', 'foto1979') if provider == 'idemallorca'

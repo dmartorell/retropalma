@@ -60,7 +60,7 @@ def run(args: argparse.Namespace) -> object:
                 if scope:
                     if args.model != 'local':
                         raise ValueError('El agente sintético no puede ejecutar FMM')
-                    model = LocalModel.for_coverage(args.gguf, scope, jobs.candidates(db, job_id))
+                    model = LocalModel.for_fmm(args.gguf, scope)
                 else:
                     model = LocalModel(args.gguf) if args.model == 'local' else SimulatedModel()
                 if args.action == 'run':

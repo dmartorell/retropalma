@@ -104,6 +104,21 @@ class CatalogCLI(unittest.TestCase):
         publish = self.invoke('snapshot', 'publish', str(job['id']), '--crs', 'EPSG:4326')
         self.assertNotEqual(publish.returncode, 0)
 
+    @unittest.skipUnless(os.getenv('RETROPALMA_GGUF'), 'Requiere pesos locales')
+    def test_fmm_local_resumes_with_a_verified_quote(self) -> None:
+        local = ('--model', 'local', '--gguf', os.environ['RETROPALMA_GGUF'])
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input', '--model-calls', '1')
+        document = self.workspace / 'control.txt'
+        document.write_text('En 1975 el sector norte de Francesc Martí i Mora tenía un taller.')
+        job = self.cli('job', 'import', '1', '--file', str(document), '--authorize')
+        self.assertEqual(self.cli('job', 'run', '1', *local)['status'], 'paused_limit')
+        result = self.cli('job', 'resume', '1', *local, '--model-calls', '4')
+        self.assertEqual(result['status'], 'waiting_for_review')
+        proposal, = result['proposals']
+        self.assertEqual(proposal['claim'], document.read_text())
+        self.assertEqual(proposal['evidence'], [job['candidates'][0]['evidence_id']])
+        self.assertEqual(proposal['status'], 'pending')
+
     def test_fixture_job_starts_pending(self) -> None:
         job = self.cli('job', 'create', '--fixture')
         self.assertEqual(job['status'], 'pending')

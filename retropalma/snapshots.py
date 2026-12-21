@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
-from . import catalog, jobs
+from . import catalog, fmm, jobs
 
 
 ENGINE_VERSION = '0.1.0'
@@ -97,7 +97,7 @@ def publish(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> d
     try:
         with db:
             db.execute('BEGIN IMMEDIATE')
-            snapshot = _build(db, job_id, crs)
+            snapshot = _build(db, workspace, job_id, crs)
             _write(workspace, snapshot, written, jobs.candidates(db, job_id))
             db.execute('''
                 INSERT INTO research_snapshot(job_id, version, created_at, crs, sha256,
@@ -113,12 +113,15 @@ def publish(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> d
     return snapshot
 
 
-def _build(db: sqlite3.Connection, job_id: int, crs: str) -> dict[str, Any]:
+def _build(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> dict[str, Any]:
     job = db.execute('SELECT * FROM job WHERE id = ?', (job_id,)).fetchone()
     if job is None:
         raise ValueError(f'Encargo no encontrado: {job_id}')
     if job['status'] not in ('waiting_for_review', 'completed'):
         raise ValueError(f'El encargo {job_id} no está listo para publicar.')
+    scope = jobs.fmm_scope(db, job_id)
+    if scope and crs != 'EPSG:4326':
+        raise ValueError('El Área aprobada de FMM usa EPSG:4326, no el CRS de cálculo')
     decisions = _latest_decisions(db, job_id)
     publishable = [decision for decision in decisions
                    if decision['action'] in ('accepted', 'corrected', 'unresolvable')]
@@ -133,7 +136,7 @@ def _build(db: sqlite3.Connection, job_id: int, crs: str) -> dict[str, Any]:
         for (ref,) in db.execute('SELECT evidence_id FROM proposal_evidence '
                                  'WHERE proposal_id = ? ORDER BY evidence_id', (proposal_id,)):
             evidence = catalog.reusable(db, ref)
-            if evidence is None:
+            if evidence is None or (scope and not fmm.text(db, workspace, job_id, ref)):
                 raise ValueError(f'Evidencia no autorizada: {ref}')
             references.append(evidence)
         if not references:
@@ -161,7 +164,7 @@ def _build(db: sqlite3.Connection, job_id: int, crs: str) -> dict[str, Any]:
         if decision['uncertainty']:
             uncertainties.append({'proposal_id': proposal_id,
                                   'description': decision['uncertainty']})
-    if not observations and jobs.fmm_scope(db, job_id):
+    if not observations and scope:
         raise ValueError('FMM requiere al menos una Observación revisada para publicar')
     current = db.execute('SELECT COALESCE(MAX(version), 0) FROM research_snapshot '
                          'WHERE job_id = ?', (job_id,)).fetchone()[0]

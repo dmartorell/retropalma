@@ -50,7 +50,7 @@ En #10 se ejecutó `rp job run 1 --model local --gguf "$RETROPALMA_GGUF" > resul
 
 La [vertical 6](../../docs/specs/phase-0a-research-poc.md#vertical-6--interpretación-visual-revisable) sustituye la recomendación de esperar un expediente textual de 1973. El texto es opcional. Los informes #10 y #13 se conservan como resultados históricos.
 
-Comprobar por separado adquisición, análisis local, conservación de interpretaciones y publicación. Los [recortes WMS de #14](../../README.md#recortes-wms-del-área-aprobada-14) no habilitan por sí solos Propuestas. No esperar al cierre de #16. Avisar por cada uso omitido y continuar con las imágenes aptas. Si ninguna admite análisis, completar el informe con Huecos y alternativas sin puntuar al modelo sobre fichas. Con ellas, seguir el protocolo ciego en una carpeta nueva, conservar la región de cada lectura sobre la imagen y revisar cada Propuesta antes de considerar un Snapshot.
+Consultar el [registro de permisos por capa y uso (#16)](permisos-imagenes.md), con las solicitudes pendientes y la alternativa CNIG. No incluir ese registro en la entrada del agente. Los [recortes WMS de #14](../../README.md#recortes-wms-del-área-aprobada-14) no habilitan por sí solos Propuestas. No esperar al cierre de #16. Avisar por cada uso omitido y continuar con las imágenes aptas. Si ninguna admite análisis, completar el informe con Huecos y alternativas sin puntuar al modelo sobre fichas. Con ellas, seguir el protocolo ciego en una carpeta nueva, conservar la región de cada lectura sobre la imagen y revisar cada Propuesta antes de considerar un Snapshot.
 
 ## Propuestas sobre texto autorizado (#12)
 

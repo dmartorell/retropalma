@@ -2,7 +2,7 @@
 
 **Creación:** 19 de diciembre de 2026
 
-**Última revisión:** 25 de diciembre de 2026 (v0.6 de la especificación)
+**Última revisión:** 25 de diciembre de 2026 (v0.7 de la especificación)
 
 **Estado:** prototipo de Research en CLI y pilotos parciales; fase 0A sin validar. Las maquetas privadas no son Render ni una reconstrucción histórica acreditada.
 
@@ -12,7 +12,9 @@
 
 Documento maestro que consolida las decisiones, investigación, propuestas técnicas, fuentes, limitaciones y objetivos tratados durante la conversación de definición. No es una transcripción literal: organiza toda la información relevante del proyecto y distingue las decisiones confirmadas de las hipótesis de trabajo.
 
-**Cambios de esta revisión:** [recreación audiovisual históricamente fundamentada](docs/adr/0004-historically-grounded-audiovisual-recreation.md), investigación geoespacial por cortes y prioridad del sobrevuelo. [Resultados y guía de reanudación de FMM](research/FMM/experimentos-e1-e731.md).
+**v0.7:** [Cierre de #18 por cambio de estrategia](research/FMM/cierre-18.md). El análisis directo de imágenes por modelos queda como capacidad experimental, no como requisito del MVP. Se mantiene la revisión humana antes de publicar.
+
+**v0.6:** [recreación audiovisual históricamente fundamentada](docs/adr/0004-historically-grounded-audiovisual-recreation.md), investigación geoespacial por cortes y prioridad del sobrevuelo. [Resultados y guía de reanudación de FMM](research/FMM/experimentos-e1-e731.md).
 
 **v0.5:** se incorporó a 0A la interpretación de imágenes cartográficas autorizadas con un modelo multimodal local y revisión humana, sin exigir documentación textual.
 
@@ -787,7 +789,7 @@ Antes de implementar el motor 3D, validar que podemos automatizar una investigac
 3. Implementar búsqueda/consulta de fuentes, descarga autorizada, clasificación/documentación e informe. Añadir herramientas GIS iniciales e importar resultados externos. El agente debe poder investigar, adaptarse a resultados y conservar evidencia, sin inventar fuentes.
 4. Preparar y ejecutar el piloto FMM 1970–1980, entorno de 300 m y contraste 1965–1985 (a partir de los apartados 6.6–6.7), compararlo con investigación manual, revisar identificaciones y fechas, documentar huecos, tiempos y recursos. La fecha del vuelo sigue abierta.
 5. Probar la sustitución de proveedor con el mismo encargo y continuar desde el mismo catálogo/checkpoint. Preparar adaptadores OpenAI, Anthropic, Google y local, con pruebas de contrato. Realizar pruebas reales según claves y presupuesto autorizados; documentar limitaciones. No exigir una contratación para avanzar al siguiente hito.
-6. Probar un modelo multimodal local con imágenes de control y verificar en paralelo los permisos de las capas cartográficas. Repetir el piloto con recortes autorizados sin exigir expedientes textuales. Localizar cada rasgo visible sobre su imagen, separar inferencias y conservar las incertidumbres.
+6. Documentar los límites del experimento multimodal ya realizado. Priorizar investigación geoespacial por cortes y contraste con fuentes fechadas. No exigir nueva inferencia, revisión de P1–P3 ni integración GIS para cerrar 0A.
 7. Consolidar el catálogo y publicar un primer snapshot solo con Observaciones revisadas y autorizadas para publicación. Evaluar qué fuentes/capas automatizar o completar manualmente.
 
 **Criterios de salida:** agente usable por CLI con un modelo operativo, herramientas propias que guarden resultados verificables, recuperación de tareas, separación de evidencias y estimaciones, exportación legible, flujo manual sin coste comercial y una demostración inicial de intercambiabilidad entre adaptadores. Verificar la utilidad real mediante el piloto, incluyendo la ausencia de fuentes si es el resultado de la investigación. Si el modelo local no alcanza la calidad requerida, evaluar alternativas gratuitas/externas y mantener importación manual; decidir con el usuario cualquier prueba de API que genere costes. No aplazar indefinidamente la fase visual por documentación no disponible.
@@ -972,8 +974,7 @@ Las casillas reflejan el plan inicial, no el estado de ejecución. Para distingu
 - [ ] Ejecutar investigación piloto FMM 1970–1980, entorno de 300 m y contraste 1965–1985, y exportar catálogo, fuentes verificables, huecos e informe.
 - [ ] Revisar una muestra de hallazgos, comparar con investigación manual, medir utilidad, coste y tiempos.
 - [ ] Cambiar de adaptador y continuar un encargo sin alterar herramientas ni datos; documentar APIs reales verificadas y las pendientes de credenciales.
-- [ ] Validar un modelo multimodal en M1 con imágenes propias y verificar por separado los permisos de IDEmallorca e IDEIB.
-- [ ] Generar y revisar Propuestas visuales trazables sin texto documental y repetir el piloto ciego con imágenes autorizadas.
+- [x] Documentar el [experimento multimodal y su cierre](research/FMM/cierre-18.md) sin atribuir precisión histórica a las Propuestas no revisadas.
 - [ ] Seleccionar evidencias útiles para primer snapshot; complementar manualmente o proponer otra fecha/zona.
 
 ### Después — prueba visual (fase 0B)
@@ -1031,4 +1032,4 @@ La prioridad inmediata es **evaluar Research con evidencia geoespacial trazable 
 
 El proceso reutilizable se divide en dos módulos: **Retropalma Research**, que investiga, importa, compara, registra incertidumbres y valida datos para una fecha/zona, y **Retropalma Render**, que obtiene una escena y vuelo coherentes a partir de ese dataset. La documentación se obtendrá tanto automáticamente de fuentes autorizadas como mediante archivos y correcciones manuales. El objetivo es mantener un modo manual sin API comercial obligatoria y adaptadores intercambiables. La validación de Research precede a la fase 0B y a la webapp definitiva. Se automatizará de manera progresiva, sin perder control documental. El año, la zona y la escala definitiva de la primera reconstrucción permanecen abiertos.
 
-El siguiente experimento privado propuesto, E7.4, aún no está implementado. Evaluará la legibilidad de la maqueta desde el aire antes de invertir en detalle a pie. No sustituye el cierre de #18, la revisión de derechos, la publicación de un Snapshot ni la prueba audiovisual de 0B.
+El siguiente experimento privado propuesto, E7.4, aún no está implementado. Evaluará la legibilidad de la maqueta desde el aire antes de invertir en detalle a pie. No sustituye el cierre de 0A, la revisión de derechos, la publicación de un Snapshot ni la prueba audiovisual de 0B.

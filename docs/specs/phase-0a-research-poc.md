@@ -2,7 +2,7 @@
 
 **Estado:** especificación aprobada
 
-**Revisión:** 25 de diciembre de 2026 · orientación geoespacial tras los [ensayos FMM](../../research/FMM/experimentos-e1-e731.md). Se conserva la ampliación visual del 21 de diciembre tras [#13](../../research/FMM/veredicto-0a-13.md) y el alcance de las seis verticales.
+**Revisión:** 25 de diciembre de 2026 · orientación geoespacial tras los [ensayos FMM](../../research/FMM/experimentos-e1-e731.md). La vertical 6 se conserva como experimento. El [cierre de #18](../../research/FMM/cierre-18.md) sustituye el requisito de evaluar individualmente P1–P3, no los invariantes de §13.
 
 **Issue canónico:** [#1 — Fase 0A: validar el PoC de Retropalma Research](https://github.com/dmartorell/retropalma/issues/1)
 
@@ -75,13 +75,15 @@ Antes de la ejecución evaluada se preparará una línea base manual pequeña e 
 
 ### 3.3 Piloto de la vertical 6: interpretación visual sin texto obligatorio
 
+Protocolo original del experimento, no una instrucción de repetirlo. Para el cierre rige §3.4.
+
 El segundo piloto encontró tres fichas, no tres imágenes utilizables. Priorizar recortes WMS de IDEmallorca (1973 y contraste de 1968) e IDEIB (1984 nominal, con menciones a 1989–90). No exigir un expediente escrito, las tres capas ni un año exacto para iniciar el análisis. El texto autorizado sigue siendo complementario para contrastar nombres, usos y fechas. Una fecha nominal no fecha el fotograma local ni permite inferir vigencia durante una década.
 
 El piloto no depende del cierre de #16. Para evaluar el modelo en FMM basta con disponer de al menos una imagen real del Área autorizada para análisis local, incluso de aportación manual. Si no hay ninguna, completar el informe con los Huecos y alternativas, sin publicar un Snapshot vacío ni declarar evaluada la capacidad visual. Un control sintético o una prueba en otra zona no acreditan cobertura de FMM. No abrir la referencia ni los informes anteriores al agente. Congelar catálogo, pasos y Propuestas antes del contraste humano.
 
 ### 3.4 Estado y orientación tras los ensayos de FMM
 
-La [CLI de Research](../../README.md) ya permite buscar fichas, controlar permisos, adquirir recortes WMS, inspeccionar regiones y someter Propuestas visuales a revisión. El [primer intento de #18](../../research/FMM/veredicto-0a-18.md) no analizó imágenes. Tras revisar los [permisos por capa](../../research/FMM/permisos-imagenes.md), la repetición con una imagen real de IDEIB dejó tres Propuestas internas pendientes en el registro congelado. No acredita fecha, cobertura de 1970–1980 ni derecho de publicación. Sigue pendiente evaluar #18 según §17.
+La [CLI de Research](../../README.md) ya permite buscar fichas, controlar permisos, adquirir recortes WMS, inspeccionar regiones y someter Propuestas visuales a revisión. El [primer intento de #18](../../research/FMM/veredicto-0a-18.md) no analizó imágenes. Tras revisar los [permisos por capa](../../research/FMM/permisos-imagenes.md), la repetición con una imagen real de IDEIB dejó tres Propuestas internas pendientes en el registro congelado. No acredita fecha, cobertura de 1970–1980 ni derecho de publicación. Se cierra #18 por cambio de estrategia, sin evaluar la precisión histórica de P1–P3. La interpretación directa de imágenes por un modelo no es requisito del MVP. Se prioriza la investigación geoespacial por cortes, sin exigir nuevos conectores en 0A.
 
 Los ensayos posteriores de segmentación, cruce de capas, maqueta 3D y diario de testimonios fueron **privados y externos a Research**. No son conectores, herramientas ni modos de la CLI. No añaden una vertical, no sustituyen el piloto ciego y no cambian los criterios de aceptación. No entregar la nota de ensayos al agente de una ejecución ciega.
 
@@ -395,7 +397,7 @@ Las pruebas automáticas no dependen de Internet ni de APIs comerciales.
 
 - En paralelo, verificar permisos por capa y probar el modelo local con imágenes propias.
 - Integrar recortes de #14, validación, revisión y exclusión de datos no publicables. Demostrar el flujo sin documentos textuales.
-- Repetir el piloto ciego fuera de CI con material autorizado. Comparar con la muestra, #10 y #13 por fuente, sector, capa y periodo, distinguiendo descubrimiento de fichas, análisis de imágenes y Observaciones aprovechables.
+- Documentar la repetición real ya ejecutada fuera de CI y el cambio de alcance de #18. Comparar cobertura con la muestra, #10 y #13 por fuente, sector, capa y periodo, distinguiendo fichas, imágenes analizadas y Observaciones aprovechables.
 
 **Salida:** tres veredictos y decisión de cierre según §17. Publicar Snapshot solo si hay Observaciones revisadas con derechos suficientes. No exigir una conclusión positiva ni una reconstrucción completa.
 
@@ -418,6 +420,8 @@ Se permite importar GeoJSON generado manualmente o mediante QGIS.
 
 ## 17. Informe de cierre
 
+Para #18, distinguir ambos intentos y consignar la precisión histórica como no evaluada. No exigir decisiones ni tiempos para P1–P3, ni imputarles valores. Permanecen pendientes y excluidas del Snapshot. La revisión humana y los derechos siguen siendo obligatorios para publicar.
+
 Debe incluir:
 
 1. veredicto sobre validez técnica de Research;
@@ -435,7 +439,7 @@ Debe incluir:
 - catálogo SQLite y almacenamiento de contenidos;
 - fixture sintético y pruebas offline;
 - contrato neutral y adaptador simulado;
-- un modelo real y un buscador real probados, más resultados de la puerta multimodal y del piloto visual o bloqueo documentado;
+- un modelo real y un buscador real probados, más el registro del experimento multimodal y sus limitaciones según §3.4;
 - revisión humana y snapshot inmutable;
 - catálogo, evidencias e informe del piloto FMM;
 - evaluación técnica, documental, de rendimiento y coste;

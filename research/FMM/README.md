@@ -2,6 +2,8 @@
 
 La versión `v1` fija el Área de investigación, el Encargo y la referencia del revisor. Los informes del [primer piloto (#10)](veredicto-0a.md), del [segundo piloto (#13)](veredicto-0a-13.md) y del [piloto visual (#18)](veredicto-0a-18.md) son solo para revisión tras congelar los resultados.
 
+El [informe de cierre de 0A (#24)](cierre-0a.md) reúne la auditoría técnica, el contraste de los pilotos y la recomendación para el responsable. Es material de revisión, no entrada para el agente.
+
 ## Entrada geográfica
 
 - [`encargo.json`](v1/input/encargo.json): periodo principal 1970–1980 y contrastes 1965–1969 y 1981–1985, todos inclusivos.

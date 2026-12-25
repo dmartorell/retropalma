@@ -4,7 +4,7 @@
 
 **Última revisión:** 25 de diciembre de 2026 (v0.7 de la especificación)
 
-**Estado:** prototipo de Research en CLI y pilotos parciales; fase 0A sin validar. Las maquetas privadas no son Render ni una reconstrucción histórica acreditada.
+**Estado:** [0A aprobada para el PoC de Research](research/FMM/cierre-0a.md) con la corrección de #25. [0B en preparación](docs/specs/phase-0b-render-poc.md), sin implementación ni primer vuelo elegido. El catálogo de FMM es insuficiente para Render. Las maquetas privadas no son Render ni una reconstrucción histórica acreditada.
 
 **Nombre del proyecto:** Retropalma
 
@@ -962,9 +962,9 @@ Estructura orientativa; adaptar tras la prueba técnica para evitar duplicidad e
 
 ## 18. Checklist inmediato (backlog de fases 0A y 0B)
 
-### Primero — agente Research
+### Agente Research · plan histórico de 0A
 
-Las casillas reflejan el plan inicial, no el estado de ejecución. Para distinguir lo implementado, los ensayos y lo pendiente, consultar la [especificación de 0A](docs/specs/phase-0a-research-poc.md) y la [nota de FMM](research/FMM/experimentos-e1-e731.md).
+Las casillas reflejan el plan inicial, no el estado de ejecución. Para consultar el resultado y los límites de la validación, ver el [informe final de 0A](research/FMM/cierre-0a.md).
 
 - [ ] Crear repositorio mínimo, CLI y estructura del catálogo, evidencias, trabajos y propuestas.
 - [ ] Definir contrato neutral de inferencia, adaptadores OpenAI/Anthropic/Google/local y registro de capacidades; decidir el primer modelo accesible para la prueba.
@@ -977,7 +977,7 @@ Las casillas reflejan el plan inicial, no el estado de ejecución. Para distingu
 - [x] Documentar el [experimento multimodal y su cierre](research/FMM/cierre-18.md) sin atribuir precisión histórica a las Propuestas no revisadas.
 - [ ] Seleccionar evidencias útiles para primer snapshot; complementar manualmente o proponer otra fecha/zona.
 
-### Después — prueba visual (fase 0B)
+### Ahora — preparación de la prueba visual (fase 0B)
 
 - [ ] Confirmar espacio libre disponible en el Mac.
 - [ ] Comprobar Homebrew/entornos ARM64, Python, GDAL, QGIS y Blender; Node y PostgreSQL/PostGIS cuando toque consolidar web y persistencia. No instalar versiones por costumbre sin verificar compatibilidad.

@@ -178,6 +178,110 @@ class CatalogCLI(unittest.TestCase):
             self.assertEqual(step['arguments']['claim'], proposal['claim'])
             self.assertEqual(proposal['status'], 'pending')
 
+    def propose_manual(self, ref: str, claim: str, date: str = '1975', job: str = '1') -> list[str]:
+        return ['proposal', 'create', job, '--evidence', ref, '--claim', claim,
+                '--justification', 'Acta fechada', '--layer', 'edificios', '--sector', 'norte',
+                '--date', date, '--uncertainty', 'Mes desconocido']
+
+    def test_manual_cli_from_local_file_without_agent(self) -> None:
+        self.cli('job', 'create', '--fixture', '--model-calls', '0', '--tool-calls', '0')
+        path = self.workspace / 'acta.txt'
+        path.write_text('1975: taller y anexo en el norte.')
+        self.assertNotEqual(self.invoke('job', 'import', '1', '--file', str(path)).returncode, 0)
+        job = self.cli('job', 'import', '1', '--file', str(path), '--authorize')
+        self.assertEqual(job['proposals'], [])
+        ref = job['candidates'][0]['evidence_id']
+        evidence = self.cli('evidence', 'show', ref)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.assertEqual(evidence['sha256'], digest)
+        self.assertEqual(evidence['acquisitions'][0]['url'], path.resolve().as_uri())
+        path.unlink()
+        publish = ('snapshot', 'publish', '1', '--crs', 'EPSG:25831')
+        proposals = [self.cli(*self.propose_manual(ref, claim)) for claim in
+                     ('Taller', 'Garaje', 'Descartada', 'Ilegible', 'Pendiente')]
+        self.assertTrue(all(p['status'] == 'pending' and p['decisions'] == [] for p in proposals))
+        self.assertNotEqual(self.invoke(*publish).returncode, 0)
+        self.assertFalse((self.workspace / 'snapshots').exists())
+        for p, action in zip(proposals, ('accept', 'correct', 'reject', 'unresolvable')):
+            correction = ['--claim', 'Anexo', '--uncertainty', 'Uso incierto'] if action == 'correct' else []
+            self.cli('proposal', 'review', p['id'], action, '--reason', 'Lectura del acta', *correction)
+        job = self.cli('job', 'status', '1')
+        self.assertEqual(job['status'], 'waiting_for_review')
+        self.assertEqual([p['status'] for p in job['proposals']],
+                         ['accepted', 'corrected', 'rejected', 'unresolvable', 'pending'])
+        corrected = job['proposals'][1]
+        self.assertEqual(corrected['claim'], 'Garaje')
+        self.assertEqual(corrected['decisions'][0]['corrected_claim'], 'Anexo')
+        self.assertEqual(corrected['decisions'][0]['reason'], 'Lectura del acta')
+        draft = self.cli('report', 'generate', '1', '--crs', 'EPSG:25831')
+        self.assertFalse((self.workspace / 'snapshots').exists())
+        first = self.cli(*publish)
+        self.assertEqual(first['version'], 1)
+        self.assertEqual([o['claim'] for o in first['observations']], ['Taller', 'Anexo'])
+        self.assertEqual(first['gaps'][0]['proposal_id'], proposals[3]['id'])
+        self.assertEqual(first['hashes']['evidence'], {ref: digest})
+        self.assertEqual(first['rights'], {ref: 'cleared'})
+        self.assertEqual([u['description'] for u in first['uncertainties']], ['Mes desconocido', 'Uso incierto'])
+        detail = first['observations'][1]['manual']
+        self.assertEqual(detail['acquisition']['candidate_id'], job['candidates'][0]['id'])
+        self.assertEqual(detail['acquisition']['sha256'], digest)
+        self.assertEqual(detail['author'], 'manual')
+        self.assertEqual(detail['job_id'], 1)
+        self.assertEqual((detail['interval'], detail['precision']), ([1975, 1975], 'year'))
+        self.assertEqual((detail['layer'], detail['sector']), ('edificios', 'norte'))
+        self.assertEqual(detail['justification'], 'Acta fechada')
+        for output in (draft, first):
+            report = (self.workspace / output['report_path']).read_text()
+            for text in ('Autoría manual', digest, 'Anexo', 'Lectura del acta', 'Mes desconocido'):
+                self.assertIn(text, report)
+            for excluded in ('Descartada', 'Ilegible', 'Pendiente', str(path)):
+                self.assertNotIn(excluded, report + json.dumps(first))
+        originals = {self.workspace / first[k] for k in ('path', 'report_path')}
+        saved = {p: p.read_bytes() for p in originals}
+        self.cli('proposal', 'review', proposals[0]['id'], 'reject', '--reason', 'Nueva lectura')
+        second = self.cli(*publish)
+        self.assertEqual(second['version'], 2)
+        self.assertEqual([o['claim'] for o in second['observations']], ['Anexo'])
+        self.assertEqual(saved, {p: p.read_bytes() for p in originals})
+        job = self.cli('job', 'status', '1')
+        self.assertEqual(job['status'], 'completed')
+        self.assertEqual(len(job['proposals'][0]['decisions']), 2)
+        for key in ('model_calls', 'tool_calls', 'remote_cost_micros', 'download_bytes'):
+            self.assertEqual(job['usage'][key], 0)
+        self.assertFalse(any('model' in event or 'transfer' in event for event in job['events']))
+
+    def test_manual_cli_checks_scope_integrity_and_current_rights(self) -> None:
+        self.cli('job', 'create', '--fmm', 'research/FMM/v1/input')
+        self.cli('job', 'create', '--fixture')
+        refs = []
+        for i in range(2):
+            path = self.workspace / f'acta-{i}.txt'
+            path.write_text(f'Acta sintética {i}. ' * 100)
+            job = self.cli('job', 'import', '1', '--file', str(path), '--authorize')
+            refs.append(job['candidates'][-1]['evidence_id'])
+        ref, other = refs
+        for args in (self.propose_manual(ref, 'Ajena', job='2'), self.propose_manual('inexistente', 'X'),
+                     self.propose_manual(ref, ' '), self.propose_manual(ref, 'X', '1976/1974'),
+                     self.propose_manual(ref, 'X', '1900'), self.propose_manual(ref, 'X', 'ayer')):
+            self.assertNotEqual(self.invoke(*args).returncode, 0)
+        self.assertEqual(self.cli('job', 'status', '1')['proposals'], [])
+        proposal = self.cli(*self.propose_manual(ref, 'Restringida', 'unknown'))
+        self.assertEqual(proposal['manual']['interval'], [None, None])
+        self.cli('proposal', 'review', proposal['id'], 'accept', '--reason', 'Verificada')
+        self.cli('evidence', 'restrict', ref, 'restricted', '--reason', 'Sin autorización')
+        self.assertNotEqual(self.invoke(*self.propose_manual(ref, 'Otra')).returncode, 0)
+        self.assertNotEqual(self.invoke('proposal', 'review', proposal['id'], 'accept', '--reason', 'X').returncode, 0)
+        publish = ('snapshot', 'publish', '1', '--crs', 'EPSG:4326')
+        self.assertNotEqual(self.invoke(*publish).returncode, 0)
+        allowed = self.cli(*self.propose_manual(other, 'Permitida', '1974/1976'))
+        self.cli('proposal', 'review', allowed['id'], 'accept', '--reason', 'Verificada')
+        snapshot = self.cli(*publish)
+        self.assertEqual(snapshot['observations'][0]['intervals'], {other: [1974, 1976]})
+        self.assertNotIn(ref, json.dumps(snapshot))
+        self.assertNotIn(proposal['id'], json.dumps(snapshot))
+        (self.workspace / 'blobs' / snapshot['hashes']['evidence'][other]).write_bytes(b'changed')
+        self.assertNotEqual(self.invoke(*publish).returncode, 0)
+
     def test_review_and_publish_versioned_immutable_snapshot(self) -> None:
         job_id = str(self.cli('job', 'create', '--fixture')['id'])
         proposals = self.cli('job', 'run', job_id)['proposals']
@@ -261,23 +365,21 @@ class CatalogCLI(unittest.TestCase):
                  '--reason', 'Las fuentes no sostienen esta interpretación.')
         self.cli('proposal', 'review', unresolved, 'unresolvable',
                  '--reason', 'Hace falta una imagen legible de la parcela 2.')
-        snapshot = self.cli('snapshot', 'publish', job_id, '--crs', 'EPSG:25831')
-        self.assertEqual(snapshot['observations'], [])
-        self.assertEqual(snapshot['uncertainties'], [])
-        self.assertEqual(snapshot['rights'], {})
-        self.assertEqual(snapshot['hashes']['evidence'], {})
-        self.assertEqual(snapshot['gaps'], [{
+        result = self.invoke('snapshot', 'publish', job_id, '--crs', 'EPSG:25831')
+        self.assertNotEqual(result.returncode, 0)
+        report = self.cli('report', 'generate', job_id, '--crs', 'EPSG:25831')
+        self.assertEqual(report['observations'], 0)
+        self.assertEqual(report['gaps'], [{
             'proposal_id': unresolved,
             'description': 'Hace falta una imagen legible de la parcela 2.',
         }])
-        self.assertNotIn(rejected, json.dumps(snapshot, ensure_ascii=False))
+        self.assertNotIn(rejected, (self.workspace / report['report_path']).read_text())
 
         pending_job = str(self.cli('job', 'create', '--fixture')['id'])
         self.cli('job', 'run', pending_job)
-        pending_snapshot = self.cli('snapshot', 'publish', pending_job,
-                                    '--crs', 'EPSG:25831')
-        self.assertEqual(pending_snapshot['observations'], [])
-        self.assertEqual(pending_snapshot['decisions'], [])
+        result = self.invoke('snapshot', 'publish', pending_job, '--crs', 'EPSG:25831')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.workspace / 'snapshots').exists())
 
     def test_transfer_authorization_is_persisted_without_sending_content(self) -> None:
         self.cli('evidence', 'import', '--fixture')

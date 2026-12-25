@@ -9,7 +9,7 @@ from time import monotonic
 from typing import Any, Iterator
 
 from . import catalog, fmm, maps, search, wms
-from .fixture import Document
+from .fixture import ARCHIVE, DOCUMENTS, Document
 from .model import Inference, MeteredModel, RemoteModel, RemoteRequest, Step, ToolCall
 
 
@@ -473,13 +473,110 @@ class _Tool:
     download_bytes: int = 0  # All currently registered tools are local.
 
 
+_ARCHIVE = {d.url: d for d in DOCUMENTS if d.source == ARCHIVE and d.rights == 'cleared'}
+
+FIXTURE_TOOLS = {
+    'search_candidates': _Tool({'query'}),
+    'acquire': _Tool({'candidate'}),
+    'register_evidence': _Tool({'candidate'}),
+    'list_gaps': _Tool(set()),
+    'generate_report': _Tool(set()),
+}
+
 TOOLS = {
+    **FIXTURE_TOOLS,
     'import_fixture': _Tool(set()),
     'list_evidence': _Tool(set()),
     'propose': _Tool({'claim', 'justification', 'evidence'}),
     'propose_text': _Tool({'claim', 'justification', 'evidence', 'date', 'sector', 'uncertainty'}),
     'replan': _Tool({'reason'}),
 }
+
+
+DEFAULT_PERMISSIONS = frozenset(TOOLS).difference(FIXTURE_TOOLS)
+ARCHIVE_PERMISSIONS = frozenset(FIXTURE_TOOLS) | {'list_evidence', 'propose'}
+
+
+def _archive_candidate(item: dict[str, Any]) -> bool:
+    return item['provider'] == ARCHIVE and item['origin'] == 'automatic' and item['url'] in _ARCHIVE
+
+
+def _fixture_catalog(db: sqlite3.Connection, job_id: int, permissions: frozenset[str]) -> list[dict[str, object]]:
+    if permissions.intersection(FIXTURE_TOOLS):
+        rows: list[dict[str, object]] = []
+        for item in candidates(db, job_id):
+            if not _archive_candidate(item) or not item['evidence_id']:
+                continue
+            evidence = catalog.reusable(db, item['evidence_id'])
+            if evidence and evidence['sha256'] == item.get('metadata', {}).get('sha256'):
+                # The global description may be a filename contributed by another job.
+                rows.append({'id': evidence['id'], 'description': _ARCHIVE[item['url']].description,
+                             'rights': evidence['rights'], 'sha256': evidence['sha256']})
+        return rows
+    allowed = {doc.id for doc in DOCUMENTS}
+    return [row for row in catalog.list_evidence(db) if row['rights'] in ('cleared', 'reference_only')
+            and row['id'] in allowed]
+
+
+def _archive_tool(db: sqlite3.Connection, workspace: Path, job_id: int,
+                  call: ToolCall) -> dict[str, object]:
+    job_items = candidates(db, job_id)
+    items = [c for c in job_items if _archive_candidate(c)]
+    if call.tool == 'search_candidates':
+        query = call.arguments['query']
+        if not isinstance(query, str) or not query.strip() or len(query) > 200:
+            return {'error': 'Consulta inválida'}
+        matches = []
+        for doc in _ARCHIVE.values():
+            if query.strip().casefold() in doc.id.casefold():
+                _register(db, workspace, job_id, ARCHIVE, search.Candidate(doc.id, doc.url), 'automatic')
+                matches.append(doc.url)
+        return {'candidates': [{'id': c['id'], 'title': c['title']} for c in candidates(db, job_id)
+                               if c['provider'] == ARCHIVE and c['url'] in matches]}
+    if call.tool in ('acquire', 'register_evidence'):
+        candidate = call.arguments['candidate']
+        item = next((c for c in items if c['id'] == candidate), None)
+        if type(candidate) is not int or not item:
+            return {'error': 'Candidato no autorizado para este encargo'}
+        doc = _ARCHIVE[item['url']]
+        assert isinstance(doc.original, str)
+        digest = hashlib.sha256(doc.original.encode()).hexdigest()
+        previous = db.execute('SELECT id, rights FROM catalog_evidence WHERE sha256 = ?', (digest,)).fetchone()
+        if previous and previous['rights'] != 'cleared':
+            return {'error': 'Contenido restringido en el catálogo'}
+        acquired = item.get('metadata', {}).get('sha256') == digest
+        if call.tool == 'acquire':
+            catalog.store_blob(workspace, doc.original)
+            if not acquired:
+                db.execute('INSERT INTO candidate_metadata VALUES (?, ?)',
+                           (candidate, json.dumps({'sha256': digest})))
+            return {'candidate': candidate, 'sha256': digest, 'reused': acquired or bool(previous)}
+        if not acquired:
+            return {'error': 'Se requiere adquirir el candidato antes de registrarlo'}
+        if not (workspace / 'blobs' / digest).is_file():
+            raise ValueError('Original adquirido no disponible')
+        catalog.import_documents(db, workspace, documents=(doc,))
+        ref = previous['id'] if previous else doc.id
+        db.execute('UPDATE candidate SET evidence_id = ?, reused = ? WHERE id = ? AND evidence_id IS NULL',
+                   (ref, previous is not None, candidate))
+        return {'evidence_id': ref, 'new_evidence': int(previous is None)}
+    job = db.execute('SELECT area, year_from, year_to FROM job WHERE id = ?', (job_id,)).fetchone()
+    period = [job['year_from'], job['year_to']]
+    plan = any(c['evidence_id'] and _ARCHIVE[c['url']].id == 'plano'
+               and catalog.reusable(db, c['evidence_id']) for c in items)
+    gaps = [{'area': 'Parcela 2', 'period': period,
+             'reason': 'Plano ilegible en esta parcela' if plan else 'Sin plano autorizado registrado',
+             'action': 'Contrastar con otra fuente legible'}]
+    if call.tool == 'list_gaps':
+        return {'gaps': gaps}
+    proposals = db.execute('SELECT COUNT(*) FROM job_proposal WHERE job_id = ?', (job_id,)).fetchone()[0]
+    return {'report': {'job_id': job_id, 'area': job['area'], 'period': period,
+                       'automatic': sum(c['origin'] == 'automatic' for c in job_items),
+                       'manual': sum(c['origin'] == 'manual' and c['provider'] == 'local' for c in job_items),
+                       'external_references': sum(c['origin'] == 'manual' and c['provider'] != 'local'
+                                                  for c in job_items),
+                       'registered': sum(bool(c['evidence_id']) for c in job_items),
+                       'reused': sum(c['reused'] for c in job_items), 'proposals': proposals, 'gaps': gaps}}
 
 
 def _execute(db: sqlite3.Connection, workspace: Path, job_id: int,
@@ -494,6 +591,8 @@ def _execute(db: sqlite3.Connection, workspace: Path, job_id: int,
     scope = fmm_scope(db, job_id)
     if scope and call.tool not in ('list_evidence', 'propose_text', 'replan'):
         return {'error': 'Herramienta no autorizada para FMM'}
+    if call.tool in FIXTURE_TOOLS:
+        return _archive_tool(db, workspace, job_id, call)
     if call.tool == 'propose_text':
         if not scope or not fmm.valid_fields(args):
             return {'error': 'Propuesta textual inválida'}
@@ -521,8 +620,7 @@ def _execute(db: sqlite3.Connection, workspace: Path, job_id: int,
             if scope:
                 refs = dict.fromkeys(c['evidence_id'] for c in candidates(db, job_id) if c['evidence_id'])
                 return {'evidence': [{'id': ref} for ref in refs if fmm.text(db, workspace, job_id, ref)]}
-            return {'evidence': [item for item in catalog.list_evidence(db)
-                                 if item['rights'] in ('cleared', 'reference_only')]}
+            return {'evidence': _fixture_catalog(db, job_id, permissions)}
         case 'propose' | 'propose_text':
             for key in ('claim', 'justification'):
                 text = args[key]
@@ -533,8 +631,9 @@ def _execute(db: sqlite3.Connection, workspace: Path, job_id: int,
                     or not all(isinstance(ref, str) for ref in references)
                     or len(set(references)) != len(references)):
                 return {'error': 'Referencias inválidas'}
+            visible = None if scope else {r['id'] for r in _fixture_catalog(db, job_id, permissions)}
             for ref in references:
-                if not catalog.reusable(db, ref):
+                if not catalog.reusable(db, ref) or (visible is not None and ref not in visible):
                     return {'error': f'Evidencia inexistente o no autorizada: {ref}'}
             proposal_id = f'job-{job_id}-{number}'
             db.execute('INSERT INTO proposal(id, claim, justification) VALUES (?, ?, ?)',
@@ -663,7 +762,8 @@ def _remote_request(db: sqlite3.Connection, workspace: Path, job_id: int,
     return RemoteRequest(model.evidence_id, original, tools)
 
 
-def _local_history(db: sqlite3.Connection, workspace: Path, job_id: int, history: list[Step]) -> Iterator[Step]:
+def _local_history(db: sqlite3.Connection, workspace: Path, job_id: int, history: list[Step],
+                   permissions: frozenset[str]) -> Iterator[Step]:
     if history and fmm_scope(db, job_id):
         # Only the next original enters memory for inference, never the durable checkpoint.
         attempted = [s.call.arguments.get('evidence') for s in history
@@ -684,18 +784,21 @@ def _local_history(db: sqlite3.Connection, workspace: Path, job_id: int, history
         return
     # A restriction may have been added since list_evidence was checkpointed.
     for step in history:
+        if (isinstance(step.call.tool, str) and step.call.tool in TOOLS
+                and step.call.tool not in permissions and 'error' not in step.result):
+            yield Step(ToolCall(step.call.tool, {}), {'error': 'Herramienta no autorizada'})
+            continue
         rows = step.result.get('evidence')
         if isinstance(rows, list):
-            visible = {row['id'] for row in catalog.list_evidence(db)
-                       if row['rights'] in ('cleared', 'reference_only')}
-            yield Step(step.call, {'evidence': [row for row in rows if row['id'] in visible]})
+            visible = {row['id']: row for row in _fixture_catalog(db, job_id, permissions)}
+            yield Step(step.call, {'evidence': [visible[row['id']] for row in rows if row['id'] in visible]})
         else:
             yield step
 
 
 def _ask_model(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inference,
                checkpoint: _Checkpoint, history: list[Step], request: RemoteRequest | None,
-               cost_micros: int) -> None:
+               cost_micros: int, permissions: frozenset[str]) -> None:
     # The reservation is already durable. Leave SQLite free for cancellation during inference.
     start = monotonic()
     error: Exception | None = None
@@ -704,7 +807,7 @@ def _ask_model(db: sqlite3.Connection, workspace: Path, job_id: int, model: Infe
             assert request is not None
             call = model.invoke(request)
         else:
-            call = model.next_call(tuple(_local_history(db, workspace, job_id, history)))
+            call = model.next_call(tuple(_local_history(db, workspace, job_id, history, permissions)))
         checkpoint.pending = _encode_call(call)
     except Exception as exc:
         # Remote errors can quote request contents or credentials.
@@ -780,7 +883,7 @@ def _drive(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inferenc
         if error is not None:
             raise error
         if pending is None:
-            _ask_model(db, workspace, job_id, model, checkpoint, history, request, model_cost_micros)
+            _ask_model(db, workspace, job_id, model, checkpoint, history, request, model_cost_micros, permissions)
 
 
 def _start(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inference,
@@ -798,22 +901,25 @@ def _start(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inferenc
             events = _events(db, job_id)
             if any('visual_model' in e for e in events):
                 raise ValueError('Reanuda con el modelo visual original')
+            if isinstance(model, RemoteModel) or fmm_scope(db, job_id):
+                permissions = permissions.intersection(DEFAULT_PERMISSIONS)
             checkpoint = _load_checkpoint(db, job_id, events)
             checkpoint.limits = _updated_limits(checkpoint.limits, limits)
             checkpoint.save(db, job_id)
-            _set_state(db, job_id, 'running', previous=state, limits=checkpoint.limits)
+            _set_state(db, job_id, 'running', previous=state, limits=checkpoint.limits,
+                       permissions=sorted(permissions))
         _drive(db, workspace, job_id, model, checkpoint, _history(events), permissions,
                model_cost_micros)
 
 
 def run(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inference,
-        *, permissions: frozenset[str] = frozenset(TOOLS), model_cost_micros: int = 0) -> None:
+        *, permissions: frozenset[str] = DEFAULT_PERMISSIONS, model_cost_micros: int = 0) -> None:
     """Run an untouched job. The trusted adapter supplies the cost ceiling per call."""
     _start(db, workspace, job_id, model, ('pending',), None, permissions, model_cost_micros)
 
 
 def resume(db: sqlite3.Connection, workspace: Path, job_id: int, model: Inference,
-           *, limits: dict[str, int] | None = None, permissions: frozenset[str] = frozenset(TOOLS),
+           *, limits: dict[str, int] | None = None, permissions: frozenset[str] = DEFAULT_PERMISSIONS,
            model_cost_micros: int = 0) -> None:
     """Resume a stopped job, or recover a running job whose runner no longer holds the lock."""
     _start(db, workspace, job_id, model, ('paused_limit', 'failed', 'running'), limits,

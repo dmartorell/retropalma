@@ -67,6 +67,38 @@ class RemoteModel:
 Inference = ModelProvider | RemoteModel
 
 
+class ArchiveModel:
+    """Offline fixture: select only identifiers returned by the backend."""
+
+    def next_call(self, history: tuple[Step, ...]) -> ToolCall | None:
+        if not history:
+            return ToolCall('search_candidates', {'query': 'plano'})
+        last = history[-1]
+        if 'error' in last.result:
+            return None
+        match last.call.tool:
+            case 'search_candidates':
+                rows = last.result['candidates']
+                if isinstance(rows, list) and rows:
+                    return ToolCall('acquire', {'candidate': rows[0]['id']})
+            case 'acquire':
+                return ToolCall('register_evidence', {'candidate': last.result['candidate']})
+            case 'register_evidence':
+                return ToolCall('list_evidence', {})
+            case 'list_evidence':
+                ref = history[-2].result.get('evidence_id') if len(history) > 1 else None
+                rows = last.result['evidence']
+                if isinstance(rows, list) and any(r['id'] == ref for r in rows):
+                    return ToolCall('propose', {'claim': PROPOSALS[0][1],
+                                                'justification': 'El plano identifica el edificio A.',
+                                                'evidence': [ref]})
+            case 'propose':
+                return ToolCall('list_gaps', {})
+            case 'list_gaps':
+                return ToolCall('generate_report', {})
+        return None
+
+
 class SimulatedModel:
     def next_call(self, history: tuple[Step, ...]) -> ToolCall | None:
         if not history:

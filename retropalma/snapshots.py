@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 from typing import Any
 
-from . import catalog, fmm, jobs, visual_access
+from . import catalog, fmm, jobs, manual, visual_access
 
 
 ENGINE_VERSION = '0.1.0'
@@ -29,14 +29,14 @@ def _latest_decisions(db: sqlite3.Connection, job_id: int) -> list[dict[str, Any
     return [dict(row) for row in rows]
 
 
-def _report(snapshot: dict[str, Any], candidates: list[dict[str, Any]]) -> str:
+def _report(snapshot: dict[str, Any], candidates: list[dict[str, Any]], *, draft: bool = False) -> str:
     lines = [
-        f"# Snapshot de investigación v{snapshot['version']}",
+        '# Informe de investigación · borrador' if draft else f"# Snapshot de investigación v{snapshot['version']}",
         '',
         f"- Área: {snapshot['area']}",
         f"- Periodo: {snapshot['period'][0]}–{snapshot['period'][1]}",
         f"- CRS: {snapshot['crs']}",
-        f"- Hash del snapshot: `{snapshot['hashes']['content_sha256']}`",
+        'Sin publicar.' if draft else f"- Hash del snapshot: `{snapshot['hashes']['content_sha256']}`",
         '',
         '## Procedencia de los candidatos',
         '',
@@ -59,6 +59,14 @@ def _report(snapshot: dict[str, Any], candidates: list[dict[str, Any]]) -> str:
             f"Decisión: `{observation['decision_id']}` ({observation['action']}).",
             '',
         ])
+        if 'manual' in observation:
+            detail = observation['manual']
+            lines.extend([
+                f"- Autoría manual · {detail['layer']} · {detail['sector']}",
+                f"- Fecha: {detail['interval']} ({detail['precision']})",
+                f"- Justificación: {detail['justification']}",
+                f"- Adquisición local: candidato {detail['acquisition']['candidate_id']}",
+            ])
         for evidence_id in observation['evidence']:
             digest = snapshot['hashes']['evidence'][evidence_id]
             lines.append(f"- Evidencia `{evidence_id}` · SHA-256 `{digest}`")
@@ -89,15 +97,26 @@ def _report(snapshot: dict[str, Any], candidates: list[dict[str, Any]]) -> str:
     return '\n'.join(lines) + '\n'
 
 
+def report(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> dict[str, Any]:
+    with db:
+        db.execute('BEGIN')
+        data = _build(db, workspace, job_id, crs.strip())
+        relative = Path('reports') / f'job-{job_id}-draft.md'
+        path = workspace / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_report(data, jobs.candidates(db, job_id), draft=True), encoding='utf-8')
+    return dict(report_path=str(relative), observations=len(data['observations']), gaps=data['gaps'])
+
+
 def publish(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> dict[str, Any]:
     crs = crs.strip()
-    if not crs:
-        raise ValueError('El Snapshot de investigación requiere un CRS.')
     written: list[Path] = []
     try:
         with db:
             db.execute('BEGIN IMMEDIATE')
             snapshot = _build(db, workspace, job_id, crs)
+            if not snapshot['observations']:
+                raise ValueError('Se requiere al menos una Observación revisada para publicar')
             _write(workspace, snapshot, written, jobs.candidates(db, job_id))
             db.execute('''
                 INSERT INTO research_snapshot(job_id, version, created_at, crs, sha256,
@@ -114,6 +133,8 @@ def publish(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> d
 
 
 def _build(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> dict[str, Any]:
+    if not crs:
+        raise ValueError('El Snapshot de investigación requiere un CRS.')
     job = db.execute('SELECT * FROM job WHERE id = ?', (job_id,)).fetchone()
     if job is None:
         raise ValueError(f'Encargo no encontrado: {job_id}')
@@ -134,6 +155,7 @@ def _build(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> di
             continue
         proposal_id = str(decision['proposal_id'])
         try:
+            detail = manual.checked(db, proposal_id)
             visual = visual_access.checked(db, proposal_id, publish=True)
         except (OSError, ValueError):
             continue
@@ -150,7 +172,7 @@ def _build(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> di
                                        sha256=visual['acquisition']['sha256'], year_from=None, year_to=None))
                 continue
             evidence = catalog.reusable(db, ref)
-            if evidence is None or (scope and not fmm.text(db, workspace, job_id, ref)):
+            if evidence is None or (scope and not detail and not fmm.text(db, workspace, job_id, ref)):
                 raise ValueError(f'Evidencia no autorizada: {ref}')
             references.append(dict(evidence))
         if not references:
@@ -158,14 +180,16 @@ def _build(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> di
         if decision['action'] == 'unresolvable':
             gaps.append({'proposal_id': proposal_id, 'description': decision['reason']})
             continue
-        original = db.execute('SELECT claim FROM proposal WHERE id = ?', (proposal_id,)).fetchone()
+        original = db.execute('SELECT claim, justification FROM proposal WHERE id = ?', (proposal_id,)).fetchone()
+        if detail:
+            detail.update(original_claim=original['claim'], justification=original['justification'])
         claim = decision['corrected_claim'] or original['claim']
         intervals = {}
         for row in references:
             ref = row['id']
             rights[ref] = row['rights']
             hashes[ref] = row['sha256']
-            intervals[ref] = [row['year_from'], row['year_to']]
+            intervals[ref] = detail['interval'] if detail else [row['year_from'], row['year_to']]
         observations.append({
             'proposal_id': proposal_id,
             'claim': claim,
@@ -175,12 +199,11 @@ def _build(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> di
             'intervals': intervals,
             'confidence': decision['confidence'],
             **({'visual': visual} if visual else {}),
+            **({'manual': detail} if detail else {}),
         })
-        if decision['uncertainty']:
-            uncertainties.append({'proposal_id': proposal_id,
-                                  'description': decision['uncertainty']})
-    if not observations and scope:
-        raise ValueError('FMM requiere al menos una Observación revisada para publicar')
+        uncertainty = decision['uncertainty'] or (detail and detail['uncertainty'])
+        if uncertainty:
+            uncertainties.append({'proposal_id': proposal_id, 'description': uncertainty})
     current = db.execute('SELECT COALESCE(MAX(version), 0) FROM research_snapshot '
                          'WHERE job_id = ?', (job_id,)).fetchone()[0]
     version = int(current) + 1

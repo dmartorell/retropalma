@@ -752,7 +752,8 @@ class SearchCLI(unittest.TestCase):
         self.assertEqual(len(evidence), 1)
         self.assertEqual(len(self.cli('evidence', 'show', evidence[0]['id'])['acquisitions']), 2)
         self.assertEqual(job['candidates'][1]['reused'], 1)
-        self.cli('job', 'run', '1')
+        job = self.cli('job', 'run', '1')
+        self.cli('proposal', 'review', job['proposals'][0]['id'], 'accept', '--reason', 'Acta verificada')
         snapshot = self.cli('snapshot', 'publish', '1', '--crs', 'EPSG:25831')
         report = (self.workspace / snapshot['report_path']).read_text()
         for label in ('Hallazgos automáticos', 'Aportaciones manuales', 'Recursos previos'):

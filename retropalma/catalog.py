@@ -80,6 +80,9 @@ def initialize(workspace: Path) -> None:
                 evidence_id TEXT NOT NULL REFERENCES evidence(id),
                 PRIMARY KEY (proposal_id, evidence_id)
             );
+            CREATE TABLE IF NOT EXISTS manual_proposal (
+                proposal_id TEXT PRIMARY KEY REFERENCES proposal(id), payload TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS visual_proposal (
                 proposal_id TEXT PRIMARY KEY REFERENCES proposal(id), payload TEXT NOT NULL
             );
@@ -111,6 +114,19 @@ def initialize(workspace: Path) -> None:
         db.close()
 
 
+def store_blob(workspace: Path, original: str | bytes) -> str:
+    data = original.encode('utf-8') if isinstance(original, str) else original
+    digest = hashlib.sha256(data).hexdigest()
+    blob = workspace / 'blobs' / digest
+    if blob.exists():
+        if blob.read_bytes() != data:
+            raise ValueError(f'Contenido dañado: {digest}')
+    else:
+        with blob.open('xb') as output:
+            output.write(data)
+    return digest
+
+
 def import_documents(db: sqlite3.Connection, workspace: Path, *,
                      documents: tuple[Document, ...] = DOCUMENTS) -> None:
     """Import only evidence, within the caller's transaction."""
@@ -119,15 +135,7 @@ def import_documents(db: sqlite3.Connection, workspace: Path, *,
             raise ValueError('Una Evidencia con restricciones no puede declararse autorizada')
         digest = None
         if doc.rights == 'cleared' and doc.original is not None:
-            data = doc.original.encode('utf-8') if isinstance(doc.original, str) else doc.original
-            digest = hashlib.sha256(data).hexdigest()
-            blob = workspace / 'blobs' / digest
-            if blob.exists():
-                if blob.read_bytes() != data:
-                    raise ValueError(f'Contenido dañado: {digest}')
-            else:
-                with blob.open('xb') as output:
-                    output.write(data)
+            digest = store_blob(workspace, doc.original)
         existing = db.execute('SELECT id FROM evidence WHERE sha256 = ? OR '
                               '(id = ? AND sha256 IS NULL AND ? IS NULL)',
                               (digest, doc.id, digest)).fetchone()
@@ -205,8 +213,9 @@ def show_evidence(db: sqlite3.Connection, evidence_id: str) -> dict[str, object]
 
 
 def show_proposal(db: sqlite3.Connection, proposal_id: str) -> dict[str, object]:
-    from . import visual_access
+    from . import manual, visual_access
     try:
+        detail = manual.checked(db, proposal_id)
         visual = visual_access.checked(db, proposal_id)
     except (ValueError, OSError) as error:
         return {'id': proposal_id, 'unavailable': str(error)}
@@ -217,5 +226,6 @@ def show_proposal(db: sqlite3.Connection, proposal_id: str) -> dict[str, object]
         SELECT id, action, reason, corrected_claim, confidence, uncertainty, created_at
         FROM review_decision WHERE proposal_id = ? ORDER BY id
     ''', (proposal_id,))
-    return {**dict(proposal), **({'visual': visual} if visual else {}), 'evidence': [ref[0] for ref in refs],
+    return {**dict(proposal), **({'manual': detail} if detail else {}),
+            **({'visual': visual} if visual else {}), 'evidence': [ref[0] for ref in refs],
             'decisions': [dict(decision) for decision in decisions]}

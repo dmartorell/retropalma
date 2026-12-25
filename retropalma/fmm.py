@@ -9,7 +9,7 @@ from typing import TypeGuard
 EXCERPT = 1000
 
 
-def text(db: sqlite3.Connection, workspace: Path, job_id: int, ref: str) -> str | None:
+def original_text(db: sqlite3.Connection, workspace: Path, job_id: int, ref: str) -> str | None:
     row = db.execute('''SELECT e.sha256 FROM reusable_evidence e JOIN candidate c
                         ON c.evidence_id = e.id WHERE c.job_id = ? AND e.id = ?''',
                      (job_id, ref)).fetchone()
@@ -29,7 +29,12 @@ def text(db: sqlite3.Connection, workspace: Path, job_id: int, ref: str) -> str 
     if (not content or content.startswith(('<', '%PDF-', '{', '['))
             or any(not (c.isprintable() or c in '\n\r\t') for c in content)):
         return None
-    if len(content) > EXCERPT:
+    return content
+
+
+def text(db: sqlite3.Connection, workspace: Path, job_id: int, ref: str) -> str | None:
+    content = original_text(db, workspace, job_id, ref)
+    if content and len(content) > EXCERPT:
         # Do not turn a truncated qualification or negation into a literal claim.
         content = content[:EXCERPT + 1].rpartition('\n')[0].strip()
     return content or None

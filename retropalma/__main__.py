@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 import sqlite3
 
-from . import catalog, jobs, maps, regions, reviews, search, snapshots, vision, visual_access
+from . import catalog, jobs, manual, maps, regions, reviews, search, snapshots, vision, visual_access
 from .local import LocalModel
 from .local_vision import LocalVision
-from .model import SimulatedModel
+from .model import ArchiveModel, SimulatedModel
 
 
 def run(args: argparse.Namespace) -> object:
@@ -68,6 +68,8 @@ def run(args: argparse.Namespace) -> object:
                     raise ValueError('Usa --gguf únicamente junto con --model local')
                 if (args.model == 'visual-local') != (args.weights is not None):
                     raise ValueError('Usa --weights únicamente junto con --model visual-local')
+                if args.authorize_archive and args.model != 'simulated-tools':
+                    raise ValueError('--authorize-archive requiere --model simulated-tools')
                 if args.model.startswith('visual-'):
                     adapter = LocalVision(args.weights) if args.weights else vision.SimulatedVision()
                     vision.run(db, workspace, job_id, adapter, args.action == 'resume', limits)
@@ -75,17 +77,21 @@ def run(args: argparse.Namespace) -> object:
                     vision.report(workspace, result)
                     return result
                 scope = jobs.fmm_scope(db, job_id)
-                model: LocalModel | SimulatedModel
+                model: LocalModel | SimulatedModel | ArchiveModel
+                permissions = jobs.DEFAULT_PERMISSIONS
                 if scope:
                     if args.model != 'local':
                         raise ValueError('El agente sintético no puede ejecutar FMM')
                     model = LocalModel.for_fmm(args.gguf, scope)
+                elif args.model == 'simulated-tools':
+                    model = ArchiveModel()
+                    permissions = jobs.ARCHIVE_PERMISSIONS if args.authorize_archive else frozenset()
                 else:
                     model = LocalModel(args.gguf) if args.model == 'local' else SimulatedModel()
                 if args.action == 'run':
-                    jobs.run(db, workspace, job_id, model)
+                    jobs.run(db, workspace, job_id, model, permissions=permissions)
                 else:
-                    jobs.resume(db, workspace, job_id, model, limits=limits)
+                    jobs.resume(db, workspace, job_id, model, limits=limits, permissions=permissions)
             elif args.action == 'authorize-transfer':
                 jobs.authorize_transfer(db, job_id, args.evidence)
             elif args.action == 'cancel':
@@ -95,6 +101,10 @@ def run(args: argparse.Namespace) -> object:
                 vision.report(workspace, result)
             return result
         if args.command == 'proposal':
+            if args.action == 'create':
+                return manual.create(db, workspace, args.id, args.evidence, claim=args.claim,
+                                     justification=args.justification, layer=args.layer, sector=args.sector,
+                                     date=args.date, uncertainty=args.uncertainty)
             actions: dict[str, reviews.ReviewAction] = {
                 'accept': 'accepted',
                 'correct': 'corrected',
@@ -104,6 +114,8 @@ def run(args: argparse.Namespace) -> object:
             return reviews.review(db, args.id, actions[args.review_action],
                                   args.reason, args.claim, confidence=args.confidence,
                                   uncertainty=args.uncertainty)
+        if args.command == 'report':
+            return snapshots.report(db, workspace, args.id, args.crs)
         if args.command == 'snapshot':
             return snapshots.publish(db, workspace, args.id, args.crs)
         if args.action == 'import':
@@ -129,7 +141,9 @@ def main() -> None:
     resume = job.add_parser('resume')
     for execution in (job.add_parser('run'), resume):
         execution.add_argument('id', type=int)
-        execution.add_argument('--model', choices=('simulated', 'local', 'visual-simulated', 'visual-local'),
+        execution.add_argument('--authorize-archive', action='store_true',
+                               help='Autorizar el Archivo sintético local para simulated-tools')
+        execution.add_argument('--model', choices=('simulated', 'simulated-tools', 'local', 'visual-simulated', 'visual-local'),
                                default='simulated')
         execution.add_argument('--weights', type=Path)
         execution.add_argument('--gguf', type=Path)
@@ -177,6 +191,11 @@ def main() -> None:
     for action in ('status', 'cancel'):
         job.add_parser(action).add_argument('id', type=int)
     proposal = commands.add_parser('proposal').add_subparsers(dest='action', required=True)
+    propose = proposal.add_parser('create', help='Formular una Propuesta manual sobre texto local')
+    propose.add_argument('id', type=int, metavar='JOB')
+    for field in ('evidence', 'claim', 'justification', 'layer', 'sector', 'uncertainty'):
+        propose.add_argument('--' + field, required=True)
+    propose.add_argument('--date', required=True, help='AAAA, AAAA/AAAA o unknown')
     review = proposal.add_parser('review')
     review.add_argument('id')
     review.add_argument('review_action', choices=('accept', 'correct', 'reject', 'unresolvable'))
@@ -185,9 +204,10 @@ def main() -> None:
     review.add_argument('--confidence', choices=('documented', 'reconstructed', 'estimated', 'generated'))
     review.add_argument('--uncertainty')
     snapshot = commands.add_parser('snapshot').add_subparsers(dest='action', required=True)
-    publish = snapshot.add_parser('publish')
-    publish.add_argument('id', type=int)
-    publish.add_argument('--crs', required=True)
+    report = commands.add_parser('report').add_subparsers(dest='action', required=True)
+    for output in (snapshot.add_parser('publish'), report.add_parser('generate')):
+        output.add_argument('id', type=int)
+        output.add_argument('--crs', required=True)
     actions = commands.add_parser('evidence').add_subparsers(dest='action', required=True)
     actions.add_parser('import').add_argument('--fixture', action='store_true', required=True)
     actions.add_parser('list')

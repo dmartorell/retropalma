@@ -27,6 +27,34 @@ python3 -m retropalma research --workspace data/agent job status 1
 
 El encargo cubre las parcelas 1 y 2 del sector sintético A entre 1974 y 1978. El backend importa las evidencias, consulta el catálogo y registra dos propuestas pendientes. `status` muestra sus justificaciones, referencias y el historial de transiciones, llamadas y resultados. `waiting_for_review` indica que falta revisión humana. Si el workspace es anterior a los encargos, repite `init` para añadir las tablas sin borrar datos.
 
+### Del archivo local al Snapshot sin modelo (#23)
+
+En un workspace nuevo, `--fixture` solo define el Área, el periodo y el objetivo del Encargo. No ejecutes `job run` ni `evidence import --fixture`. Estos comandos usan únicamente texto sintético propio, sin red, pesos ni credenciales:
+
+```sh
+D=$(mktemp -d)
+rp() { python3 -m retropalma research --workspace "$D" "$@"; }
+rp init
+rp job create --fixture --model-calls 0 --tool-calls 0
+printf '%s\n' '1975: el acta menciona un taller en la parcela 1 del sector A.' > "$D/acta.txt"
+rp job import 1 --file "$D/acta.txt" --authorize
+REF=$(rp evidence list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+rp evidence show "$REF"
+rp proposal create 1 --evidence "$REF" --layer edificios --sector 'A, parcela 1' \
+  --date 1975 --claim 'Había un taller en la parcela 1.' \
+  --justification 'El acta de 1975 menciona el taller y la parcela.' --uncertainty 'Mes desconocido.'
+rp job status 1
+rp proposal review job-1-manual-1 correct --reason 'La mención no acredita la actividad.' \
+  --claim 'El acta de 1975 menciona un taller en la parcela 1.' --confidence documented
+rp report generate 1 --crs EPSG:25831
+rp snapshot publish 1 --crs EPSG:25831
+rp job status 1
+```
+
+Importa todos los archivos antes de la primera Propuesta. `--authorize` declara que puedes usar el archivo; la importación registra la Evidencia, su SHA-256 y procedencia. `proposal create` exige texto local UTF-8 autorizado del mismo Encargo (también admite `--fmm` al crear el Encargo). `--date` indica año, intervalo inclusivo (`1974/1976`) o `unknown`, sin inferir vigencia. `job status` lista originales, decisiones y consumo: `model_calls` y `remote_cost_micros` permanecen a cero.
+
+`report generate` actualiza `reports/job-1-draft.md` sin publicar. La publicación vuelve a comprobar derechos y contenido, requiere al menos una Observación aceptada o corregida y crea `snapshots/job-1-v0001.json` y `reports/job-1-v0001.md`. Revisa de nuevo y repite `snapshot publish` para crear otra versión, sin sobrescribir las anteriores. En catálogos antiguos repite `init` antes de usar estos comandos.
+
 ### Modelo local opcional e intercambio de adaptador (#8)
 
 Puerta técnica de 0A. Se elige [Qwen2.5-0.5B-Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) con llama.cpp. La comparación remota es de contratos simulados, no de rendimiento ni de disponibilidad de cuotas gratuitas.

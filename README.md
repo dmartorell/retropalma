@@ -300,6 +300,14 @@ python3 -m retropalma research --workspace data/agent snapshot publish 1 --crs E
 
 Cada publicación crea una versión JSON nueva en `snapshots/` y un informe trazable en `reports/`. Las versiones anteriores no se sobrescriben. `job status` conserva la propuesta original y todas sus decisiones. Solo cuenta la última: `accept` y `correct` producen observaciones, `unresolvable` registra un hueco y `reject` excluye la propuesta. Las pendientes tampoco se publican. Repite `init` en workspaces anteriores para añadir las tablas de revisión y publicación.
 
+#### Huecos de cobertura (`schema_version: 2`)
+
+`report generate` y `snapshot publish` calculan `gaps` para un solo Encargo y lo muestran también en Markdown. Un Hueco no es una Observación, no demuestra ausencia histórica y no permite publicar sin Observaciones. `[]` significa **sin Huecos registrados**, no cobertura completa certificada. El número de esquema es independiente de la versión de cada publicación; no se reescriben JSON ni informes anteriores.
+
+- `status: pending` indica **cobertura pendiente de verificar**, no una Propuesta. Incluye `job_id`, `layer`, `sector`, `period` del Encargo, `reason` y `action`. En el Archivo sintético, una consulta `list_gaps` o `generate_report` ejecutada con éxito activa una única comprobación de la parcela 2. El backend vuelve a comprobar el plano autorizado; no copia la respuesta del modelo. Aceptar el edificio A no resuelve esa parcela. Para investigarla, contrasta otra fuente y revisa por separado las nuevas Propuestas. No hay cierre automático ni una decisión de revisión sobre el aviso.
+- En visión, sin permiso vigente de publicación se agrupan las limitaciones en un solo aviso con capa y sector `null`, sin identificar imágenes, regiones, Propuestas ni motivos internos. Con permiso por adquisición se puede indicar capa y sector WMS verificados y un motivo normalizado. El periodo no fecha la imagen. El informe visual operativo sigue siendo interno.
+- Los Huecos por decisión humana textual conservan `proposal_id` y `description` (motivo); los manuales añaden ámbito e `interval`, que puede ser desconocido. En visión, `status: unresolvable` conserva ámbito, motivo de revisión y acción solo con autorización de publicación, sin exportar la Propuesta ni su interpretación. Usa motivos aptos para publicación. Una nueva revisión sustituye a la anterior solo en salidas futuras.
+
 Pruebas offline en espacios de trabajo temporales (instalar Pillow previamente para el contrato WMS):
 
 ```sh

@@ -518,6 +518,27 @@ def _fixture_catalog(db: sqlite3.Connection, job_id: int, permissions: frozenset
             and row['id'] in allowed]
 
 
+def _archive_gap(db: sqlite3.Connection, job_id: int, period: list[int],
+                 items: list[dict[str, Any]]) -> dict[str, Any]:
+    plan = any(_archive_candidate(c) and _ARCHIVE[c['url']].id == 'plano' and c['evidence_id']
+               and catalog.reusable(db, c['evidence_id']) for c in items)
+    return dict(status='pending', job_id=job_id, layer='edificios', sector='Parcela 2', area='Parcela 2',
+                period=period, reason='Plano ilegible en esta parcela' if plan else 'Sin plano autorizado registrado',
+                action='Contrastar con otra fuente legible')
+
+
+def pending_coverage(db: sqlite3.Connection, job_id: int, period: list[int]) -> list[dict[str, Any]]:
+    # Events establish that coverage was checked, never supply free text for export.
+    events = _events(db, job_id)
+    if any(e.get('committed') and e.get('tool') in ('list_gaps', 'generate_report')
+           and 'error' not in e['result'] for e in events):
+        return [_archive_gap(db, job_id, period, candidates(db, job_id))]
+    if any('visual_model' in e for e in events):
+        from . import visual_access
+        return visual_access.pending_coverage(db, job_id, period, events)
+    return []
+
+
 def _archive_tool(db: sqlite3.Connection, workspace: Path, job_id: int,
                   call: ToolCall) -> dict[str, object]:
     job_items = candidates(db, job_id)
@@ -562,11 +583,7 @@ def _archive_tool(db: sqlite3.Connection, workspace: Path, job_id: int,
         return {'evidence_id': ref, 'new_evidence': int(previous is None)}
     job = db.execute('SELECT area, year_from, year_to FROM job WHERE id = ?', (job_id,)).fetchone()
     period = [job['year_from'], job['year_to']]
-    plan = any(c['evidence_id'] and _ARCHIVE[c['url']].id == 'plano'
-               and catalog.reusable(db, c['evidence_id']) for c in items)
-    gaps = [{'area': 'Parcela 2', 'period': period,
-             'reason': 'Plano ilegible en esta parcela' if plan else 'Sin plano autorizado registrado',
-             'action': 'Contrastar con otra fuente legible'}]
+    gaps = [_archive_gap(db, job_id, period, items)]
     if call.tool == 'list_gaps':
         return {'gaps': gaps}
     proposals = db.execute('SELECT COUNT(*) FROM job_proposal WHERE job_id = ?', (job_id,)).fetchone()[0]

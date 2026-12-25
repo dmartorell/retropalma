@@ -37,6 +37,44 @@ class AgentTools(unittest.TestCase):
             main()
         return json.loads(output.getvalue())
 
+    def test_archive_gap_survives_review_and_publication(self):
+        self.cli('job', 'create', '--fixture', '--tool-calls', 2)
+        self.assertEqual(self.cli('job', 'run', 1, *PROFILE)['status'], 'paused_limit')
+        done = self.cli('job', 'resume', 1, *PROFILE, '--tool-calls', 10)
+        gaps = next(e['result']['gaps'] for e in done['events'] if e.get('tool') == 'list_gaps')
+        self.assertEqual(len(gaps), 1)
+        self.cli('proposal', 'review', 'job-1-5', 'accept', '--reason', 'control')
+        args = (1, '--crs', 'EPSG:25831')
+        draft = self.cli('report', 'generate', *args)
+        first = self.cli('snapshot', 'publish', *args)
+        self.assertEqual(gaps, [dict(status='pending', job_id=1, area='Parcela 2', sector='Parcela 2',
+                                     layer='edificios', period=[1974, 1978], reason='Plano ilegible en esta parcela',
+                                     action='Contrastar con otra fuente legible')])
+        self.assertEqual(len(first['observations']), 1)
+        for output in (draft, first):
+            self.assertEqual(output['gaps'], gaps)
+            report = (self.workspace / output['report_path']).read_text()
+            for text in ('Cobertura pendiente', 'Encargo 1', 'edificios', 'Parcela 2', '1974–1978',
+                         gaps[0]['reason'], gaps[0]['action'], 'No implica ausencia histórica'):
+                self.assertIn(text, report)
+        self.assertEqual(json.loads((self.workspace / first['path']).read_text())['gaps'], gaps)
+
+        # Same workspace and period, no archive tools or model in this Encargo.
+        self.cli('job', 'create', '--fixture', '--model-calls', 0, '--tool-calls', 0)
+        path = self.workspace / 'acta.txt'
+        path.write_text('Taller en el norte.')
+        imported = self.cli('job', 'import', 2, '--file', path, '--authorize')
+        ref = imported['candidates'][0]['evidence_id']
+        manual = self.cli('proposal', 'create', 2, '--evidence', ref, '--claim', 'Taller',
+                          '--justification', 'Acta', '--layer', 'edificios', '--sector', 'norte',
+                          '--date', 'unknown', '--uncertainty', 'Sin fecha')
+        self.cli('proposal', 'review', manual['id'], 'accept', '--reason', 'control')
+        for command in (('report', 'generate'), ('snapshot', 'publish')):
+            other = self.cli(*command, 2, '--crs', 'EPSG:25831')
+            self.assertEqual(other['gaps'], [])
+            self.assertNotIn('Parcela 2', (self.workspace / other['report_path']).read_text())
+        self.assertEqual(other['observations'][0]['intervals'], {ref: [None, None]})
+
     def test_model_receives_every_result(self):
         job = jobs.create_fixture(self.db)
         adapter = ArchiveModel()

@@ -9,7 +9,7 @@ from . import catalog, fmm, jobs, manual, visual_access
 
 
 ENGINE_VERSION = '0.1.0'
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _canonical(data: object) -> bytes:
@@ -78,9 +78,17 @@ def _report(snapshot: dict[str, Any], candidates: list[dict[str, Any]], *, draft
         lines.append(f"- Propuesta `{uncertainty['proposal_id']}`: {uncertainty['description']}")
     lines.extend(['', '## Huecos de cobertura', ''])
     if not snapshot['gaps']:
-        lines.append('No se registraron huecos no resolubles.')
+        lines.append('Sin Huecos registrados; no acredita cobertura completa.')
     for gap in snapshot['gaps']:
-        lines.append(f"- Propuesta `{gap['proposal_id']}`: {gap['description']}")
+        if 'proposal_id' in gap:
+            lines.append(f"- Propuesta `{gap['proposal_id']}`: {gap['description']}")
+            if 'interval' in gap:
+                lines.append(f"  - No resoluble · {gap['layer']} · {gap['sector']} · {gap['interval']}")
+            continue
+        label = 'Cobertura pendiente' if gap['status'] == 'pending' else 'No resoluble'
+        lines.append(f"- {label} · Encargo {gap['job_id']} · {gap['layer'] or 'capa sin publicar'} · "
+                     f"{gap['sector'] or 'sector sin publicar'} · {gap['period'][0]}–{gap['period'][1]}: "
+                     f"{gap['reason']}. Acción: {gap['action']}. No implica ausencia histórica.")
     lines.extend(['', '## Decisiones de revisión', ''])
     if not snapshot['decisions']:
         lines.append('Ninguna decisión publicable.')
@@ -147,7 +155,8 @@ def _build(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> di
     publishable = []
     observations: list[dict[str, Any]] = []
     uncertainties: list[dict[str, str]] = []
-    gaps: list[dict[str, str]] = []
+    period = [job['year_from'], job['year_to']]
+    gaps = jobs.pending_coverage(db, job_id, period)
     rights: dict[str, str] = {}
     hashes: dict[str, str] = {}
     for decision in decisions:
@@ -160,6 +169,9 @@ def _build(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> di
         except (OSError, ValueError):
             continue
         if visual and decision['action'] == 'unresolvable':
+            gaps.append(dict(status='unresolvable', job_id=job_id, period=period,
+                             sector=visual['sector'], layer=visual['acquisition']['layer'],
+                             reason=decision['reason'], action='Buscar otra Evidencia'))
             continue
         publishable.append(decision)
         references = []
@@ -178,7 +190,11 @@ def _build(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> di
         if not references:
             raise ValueError(f'Propuesta sin Evidencias: {proposal_id}')
         if decision['action'] == 'unresolvable':
-            gaps.append({'proposal_id': proposal_id, 'description': decision['reason']})
+            gap = dict(proposal_id=proposal_id, description=decision['reason'])
+            if detail:
+                gap.update(status='unresolvable', job_id=job_id, period=period, interval=detail['interval'],
+                           layer=detail['layer'], sector=detail['sector'])
+            gaps.append(gap)
             continue
         original = db.execute('SELECT claim, justification FROM proposal WHERE id = ?', (proposal_id,)).fetchone()
         if detail:
@@ -218,7 +234,7 @@ def _build(db: sqlite3.Connection, workspace: Path, job_id: int, crs: str) -> di
         'version': version,
         'created_at': created_at,
         'area': job['area'],
-        'period': [job['year_from'], job['year_to']],
+        'period': period,
         'crs': crs,
         'observations': observations,
         'uncertainties': uncertainties,

@@ -218,7 +218,10 @@ class CatalogCLI(unittest.TestCase):
         first = self.cli(*publish)
         self.assertEqual(first['version'], 1)
         self.assertEqual([o['claim'] for o in first['observations']], ['Taller', 'Anexo'])
-        self.assertEqual(first['gaps'][0]['proposal_id'], proposals[3]['id'])
+        gap, = first['gaps']
+        self.assertEqual(gap['proposal_id'], proposals[3]['id'])
+        self.assertEqual((gap['status'], gap['layer'], gap['sector'], gap['interval']),
+                         ('unresolvable', 'edificios', 'norte', [1975, 1975]))
         self.assertEqual(first['hashes']['evidence'], {ref: digest})
         self.assertEqual(first['rights'], {ref: 'cleared'})
         self.assertEqual([u['description'] for u in first['uncertainties']], ['Mes desconocido', 'Uso incierto'])
@@ -311,7 +314,7 @@ class CatalogCLI(unittest.TestCase):
         self.assertEqual(first['version'], 1)
         self.assertTrue(first['id'])
         self.assertTrue(first['engine_version'])
-        self.assertEqual(first['schema_version'], 1)
+        self.assertEqual(first['schema_version'], 2)
         self.assertEqual(first['observations'][0]['confidence'], 'documented')
         self.assertIsNone(first['observations'][1]['confidence'])
         self.assertEqual(first['observations'][0]['intervals'],

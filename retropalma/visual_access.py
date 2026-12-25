@@ -88,6 +88,38 @@ def warnings(db: sqlite3.Connection, job_id: int) -> list[dict[str, Any]]:
     return items
 
 
+def pending_coverage(db: sqlite3.Connection, job_id: int, period: list[int],
+                     events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    # Never serialize traces, model output, warnings or exception messages.
+    base = dict(status='pending', job_id=job_id, period=period)
+    limited = any('warning' in e or 'visual_skipped' in e for e in events)
+    allowed = {}
+    for candidate, _ in crops(db, job_id):
+        try:
+            allowed[candidate], _ = access(db, workspace_of(db), job_id, candidate, publish=True)
+        except (OSError, ValueError):
+            limited = True
+    gaps = []
+    for event in events:
+        if 'gap' not in event:
+            continue
+        trace = event['gap']
+        partition = allowed.get(trace.get('candidate'))
+        if not partition:
+            limited = True
+            continue
+        left, top, *_ = partition.region(trace['region']).window
+        reason = 'Calidad insuficiente' if 'quality' in event else 'Lectura visual sin resolver'
+        gap = dict(**base, layer=partition.acquisition['layer'], sector=f'WMS {left},{top}',
+                   reason=reason, action='Inspeccionar región o buscar otra adquisición')
+        if gap not in gaps:
+            gaps.append(gap)
+    if limited:
+        gaps.insert(0, dict(**base, layer=None, sector=None, reason='Cobertura visual sin verificar',
+                            action='Revisar cobertura y permisos o buscar otra fuente'))
+    return gaps
+
+
 def checked(db: sqlite3.Connection, proposal_id: str, *, publish: bool = False) -> dict[str, Any] | None:
     row = db.execute('''SELECT v.payload, j.job_id, p.evidence_id FROM visual_proposal v
                         JOIN job_proposal j USING(proposal_id) JOIN proposal_evidence p USING(proposal_id)

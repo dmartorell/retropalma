@@ -328,13 +328,33 @@ class SearchCLI(unittest.TestCase):
         self.cli('proposal', 'review', accepted['id'], 'correct', '--reason', 'Contraste', '--claim', 'Franja clara')
         self.cli('proposal', 'review', rejected['id'], 'reject', '--reason', 'Artefacto')
         self.cli('proposal', 'review', gap['id'], 'unresolvable', '--reason', 'Duda')
+        draft = self.cli('report', 'generate', '2', '--crs', 'EPSG:4326')
         snapshot = self.cli('snapshot', 'publish', '2', '--crs', 'EPSG:4326')
+        self.assertEqual(draft['gaps'], snapshot['gaps'])
+        limited, *regional, reviewed = snapshot['gaps']
+        self.assertEqual(limited, dict(status='pending', job_id=2, period=[1970, 1980],
+                                       layer=None, sector=None, reason='Cobertura visual sin verificar',
+                                       action='Revisar cobertura y permisos o buscar otra fuente'))
+        self.assertEqual(reviewed['reason'], 'Duda')
+        self.assertEqual(reviewed['sector'], gap['visual']['sector'])
+        self.assertEqual(reviewed['layer'], gap['visual']['acquisition']['layer'])
+        for output in (draft, snapshot):
+            report = (self.workspace / output['report_path']).read_text()
+            self.assertIn('Cobertura visual sin verificar', report)
+            for private in ('Solo interno', 'foto1979', first['id'], pending['id'], gap['id'], 'Artefacto'):
+                self.assertNotIn(private, report + json.dumps(output))
         observation, = snapshot['observations']
         self.assertEqual(observation['claim'], 'Franja clara')
         self.assertEqual(observation['visual']['date']['nominal_year'], 1977)
         self.assertEqual(len(snapshot['decisions']), 1)
         for excluded in (first, rejected, gap, pending):
             self.assertNotIn(excluded['id'], json.dumps(snapshot))
+        saved = {key: (self.workspace / snapshot[key]).read_bytes() for key in ('path', 'report_path')}
+        self.cli('proposal', 'review', gap['id'], 'reject', '--reason', 'Descartado')
+        second = self.cli('snapshot', 'publish', '2', '--crs', 'EPSG:4326')
+        self.assertEqual(second['gaps'], [limited, *regional])
+        for key, content in saved.items():
+            self.assertEqual((self.workspace / snapshot[key]).read_bytes(), content)
         self.cli('job', 'visual-rights', '2', public, '--revoke', 'Fin del permiso')
         with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
             self.cli('snapshot', 'publish', '2', '--crs', 'EPSG:4326')
@@ -353,6 +373,24 @@ class SearchCLI(unittest.TestCase):
         self.assertEqual(job['usage']['model_calls'], 0)
         self.assertEqual(job['proposals'], [])
         self.assertIn('uniform_valid_pixels', (self.workspace / job['visual_report']).read_text())
+        report = ('report', 'generate', '2', '--crs', 'EPSG:4326')
+        draft = self.cli(*report)
+        limited, = draft['gaps']
+        self.assertIsNone(limited['sector'])
+        for private in ('foto1979', 'uniform_valid_pixels', item['evidence_id'], job['gaps'][0]['region']):
+            self.assertNotIn(private, json.dumps(draft) + (self.workspace / draft['report_path']).read_text())
+        grant['uses'].append('publish_data')
+        path.write_text(json.dumps(grant))
+        self.cli('job', 'visual-rights', '2', args[3], '--grant', str(path))
+        authorized = self.cli(*report)
+        self.assertEqual(len(authorized['gaps']), len(job['gaps']))
+        for gap in authorized['gaps']:
+            self.assertEqual(gap['layer'], 'foto1979')
+            self.assertTrue(gap['sector'].startswith('WMS '))
+        self.cli('job', 'visual-rights', '2', args[3], '--revoke', 'Fin')
+        self.assertEqual(self.cli(*report)['gaps'], [limited])
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.cli('snapshot', 'publish', '2', '--crs', 'EPSG:4326')
 
     def test_visual_timeout_defers_tool_without_repeating_inference(self) -> None:
         self.cli('job', 'create', '--fmm', 'research/FMM/v1/input', '--model-calls', '1')

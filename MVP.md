@@ -2,9 +2,9 @@
 
 **Creación:** 19 de diciembre de 2026
 
-**Última revisión:** 21 de diciembre de 2026 (v0.5 de la especificación)
+**Última revisión:** 25 de diciembre de 2026 (v0.6 de la especificación)
 
-**Estado:** definición del MVP revisada; implementación, adquisición de datos y validación audiovisual pendientes.
+**Estado:** prototipo de Research en CLI y pilotos parciales; fase 0A sin validar. Las maquetas privadas no son Render ni una reconstrucción histórica acreditada.
 
 **Nombre del proyecto:** Retropalma
 
@@ -12,7 +12,9 @@
 
 Documento maestro que consolida las decisiones, investigación, propuestas técnicas, fuentes, limitaciones y objetivos tratados durante la conversación de definición. No es una transcripción literal: organiza toda la información relevante del proyecto y distingue las decisiones confirmadas de las hipótesis de trabajo.
 
-**Cambios de esta revisión:** 0A prioriza interpretar imágenes cartográficas autorizadas con un modelo multimodal local y revisión humana. La documentación textual es complementaria, no un requisito de avance.
+**Cambios de esta revisión:** [recreación audiovisual históricamente fundamentada](docs/adr/0004-historically-grounded-audiovisual-recreation.md), investigación geoespacial por cortes y prioridad del sobrevuelo. [Resultados y guía de reanudación de FMM](research/FMM/experimentos-e1-e731.md).
+
+**v0.5:** se incorporó a 0A la interpretación de imágenes cartográficas autorizadas con un modelo multimodal local y revisión humana, sin exigir documentación textual.
 
 **Revisión anterior:** se prioriza la creación y prueba del agente especializado de Retropalma Research como primera fase del plan. Su arquitectura será agnóstica de modelo y proveedor (OpenAI, Anthropic, Google Gemini, modelos locales y futuros proveedores). Se conserva el referente audiovisual, el flujo híbrido de documentación, la prueba visual temprana posterior al piloto de Research y la separación Research–Render. Sin servicios de pago obligatorios. Se confirma el alcance del primer piloto documental: FMM, buffer inicial de 300 m, periodo objetivo 1970–1980 y contraste 1965–1985. El año y zona del primer vuelo siguen abiertos.
 
@@ -72,12 +74,12 @@ Objetivos visuales que queremos evaluar frente a esa referencia:
 | Interfaz | Web local |
 | Motor | Independiente del frontend, utilizable mediante API y CLI |
 | Adquisición de datos | Híbrida: investigación y adquisición automática cuando sea viable, importación manual, edición y validación humana |
-| Agente de investigación | Componente central de Research; construirlo y probarlo primero, con herramientas de búsqueda, análisis y persistencia |
+| Agente de investigación | Asiste en la búsqueda, el contraste y la formulación de Propuestas. El backend controla las operaciones y el operador decide; la IA no determina el estado histórico |
 | Independencia de IA | Compatibilidad prevista con APIs de OpenAI, Anthropic y Google Gemini, modelos locales y nuevos proveedores; modelo configurable por ejecución, sin acoplamiento al motor |
 | Primer piloto de Research | Francesc Martí i Mora (FMM), Palma, y entorno inicial de 300 m; periodo principal 1970–1980, contraste 1965–1969 y 1981–1985. Piloto documental confirmado; no determina el primer vuelo |
 | Referente audiovisual | Vídeo de Flyandrone sobre Barcelona en 1850; calidad como aspiración, no duración ni escala obligatorias |
 | Datos incompletos | Estimación históricamente plausible, explícitamente identificada y trazable |
-| Fidelidad | Priorizar tanto realismo visual como rigor documental |
+| Fidelidad | Rigor documental en Research; en la recreación, plausibilidad histórica y coherencia visual sin exigir exactitud absoluta de cada detalle |
 | Coste | Ninguna licencia ni servicio de pago obligatorio |
 | Ejecución | Motor, almacenamiento, GIS y render locales en el Mac; llamadas a APIs remotas únicamente si el usuario las habilita |
 | Compatibilidad | Apple Silicon ARM64 y macOS; no exigir CUDA |
@@ -172,7 +174,7 @@ Son niveles operativos del proyecto, no una afirmación de conformidad automáti
 
 ## 5. Inventario de fuentes y evidencia encontrada
 
-La investigación de la conversación localizó los siguientes recursos mediante consultas públicas. No se han adquirido todavía los archivos ni verificado la cobertura de cada año y parcela. Una ficha de catálogo o un visor no equivale a disponer de originales ni a tener permiso de redistribución. Las URLs y condiciones deben revalidarse durante la fase 0.
+La investigación de la conversación localizó los siguientes recursos mediante consultas públicas. Es un inventario inicial, no un registro de adquisiciones. Los ensayos posteriores de FMM no verifican la cobertura de cada año y parcela. Una ficha de catálogo o un visor no equivale a disponer de originales ni a tener permiso de redistribución. Las URLs y condiciones deben revalidarse durante la fase 0.
 
 ### 5.1 Cartografía, vuelos y alturas
 
@@ -252,15 +254,15 @@ No se incorporarán recursos de pago como requisito. Los modelos, sonidos ambien
 
 No es necesario disponer de fotografías de calle de cada edificio para un vuelo aéreo, aunque la exactitud descenderá en las partes sin evidencia.
 
-1. Buscar ortofotos y fotogramas originales del área y fechas próximas.
-2. Extraer huellas, cubiertas, solares, calles, parcelas, vegetación y espacios agrícolas.
-3. Comparar ortofotos de dos o más fechas con geometría actual para detectar edificios conservados, modificados, nuevos o desaparecidos.
-4. Reutilizar un modelo actual solo si la evidencia indica continuidad geométrica, y registrar cambios conocidos.
-5. Intentar derivar alturas con MDS/MDT contemporáneos o fotogrametría histórica. Si faltan, usar expedientes, número de plantas y estimaciones claramente marcadas.
+1. Partir de cortes con geometría histórica (en Palma, la Carta Històrica cuando haya capa comparable). Distinguir grupos o manzanas de huellas individuales y conservar las lagunas entre cortes.
+2. Contrastar con ortofotos y fotogramas autorizados de fecha y cobertura verificables. Distinguir cubierta visible, huella en suelo, parcela, calle y espacio abierto. Revisar si mapa y foto proceden del mismo vuelo.
+3. Superponer Catastro vigente (`Building` y `BuildingPart`) y usar OSM como referencia actual de orientación. El solape señala candidatos que revisar; no prueba continuidad, y una diferencia no demuestra desaparición. Los años extremos de una agrupación no fechan cada parte.
+4. Evaluar por separado **ocupación, forma y altura**. Admitir una geometría actual como histórica solo con evidencia de continuidad; si se usa como aproximación audiovisual, registrar el fundamento, los límites y la Decisión de revisión sin cambiar el estado documental.
+5. Buscar alzados de obra ejecutada, fotografías calibradas o fotogrametría histórica. MDS/MDT y plantas actuales describen su propia fecha; convertir plantas a metros es una estimación, no una medición.
 6. Buscar archivos municipales, fotografías de familia, postales, asociaciones vecinales, publicaciones de barrio, colecciones y planos antiguos.
-7. Generar edificios desconocidos mediante una biblioteca procedural de tipologías por zona y época: possessions, casas rurales, viviendas bajas, bloques residenciales de los 50/60/70, etc.
+7. Para la recreación, completar detalles no documentados mediante tipologías plausibles de zona y época, con estimaciones explícitas y revisadas. No convertir la falta de información en presencia de un edificio.
 8. Priorizar calidad visual de tejados y volúmenes desde la perspectiva aérea; no inventar fachadas específicas como hechos documentados.
-9. Si no existe información suficiente para determinar incluso si un elemento existía, registrar estado desconocido o reconstrucción hipotética y mostrarlo en el modo documental. Permitir descartar un área o año si la evidencia no alcanza.
+9. Si se ignora si un elemento existía, mantenerlo como desconocido en la lectura documental. Mostrar cualquier hipótesis audiovisual por separado, con el corte de apoyo y el año solicitado visibles. No rellenar años sin datos copiando el corte vecino.
 10. Admitir aportaciones manuales del usuario desde el flujo inicial de Research (fotografías, negativos digitalizados, diapositivas, postales, vídeos, planos). En una etapa posterior, facilitar la incorporación de aportaciones vecinales de mayor volumen. En todos los casos registrar autorización, autoría, fecha, ubicación y derecho de uso.
 
 ### 6.1 Cobertura y confianza
@@ -327,7 +329,7 @@ El usuario podrá iniciar un vuelo con estimaciones aceptadas y señaladas si la
 
 ### 6.6 Agente de investigación especializado
 
-El agente es una funcionalidad central de Retropalma Research, accesible por CLI y posteriormente desde la webapp. Orientará la investigación de una fecha y zona mediante instrucciones en lenguaje natural y parámetros geográficos explícitos. Puede adaptar su plan según lo encontrado, buscar referencias no previstas en el catálogo, analizar fotografías y documentos con capacidades multimodales cuando estén disponibles, proponer interpretaciones históricas y determinar qué evidencia falta. La aplicación ejecuta las operaciones reales y conserva sus resultados.
+El agente asiste al operador de Research desde la CLI. El resto de este apartado describe el objetivo de producto, incluida la futura webapp. Orientará la investigación de una fecha y zona mediante instrucciones en lenguaje natural y parámetros geográficos explícitos. Puede adaptar su plan según lo encontrado, buscar referencias no previstas en el catálogo, analizar fotografías y documentos con capacidades multimodales cuando estén disponibles, proponer interpretaciones históricas y determinar qué evidencia falta. La aplicación ejecuta las operaciones reales y conserva sus resultados.
 
 **Ciclo de trabajo:**
 
@@ -339,7 +341,7 @@ El agente es una funcionalidad central de Retropalma Research, accesible por CLI
 6. Replanificar según huecos documentales y límites de coste, tiempo y número de llamadas. Solicitar intervención humana cuando un archivo no sea accesible o no se pueda resolver una ambigüedad.
 7. Entregar catálogo, documentos descargados cuando estén permitidos, mapa de cobertura, observaciones candidatas e informe de investigación. La revisión de evidencias precede a la publicación del snapshot que consumirá Render.
 
-El modelo dirige las herramientas, interpreta datos y propone decisiones. GDAL, QGIS, OpenCV, los conectores de fuentes, las consultas espaciales y el motor histórico realizan cálculos y operaciones deterministas. Una respuesta del modelo no adquiere por sí sola el carácter de fuente histórica. Tampoco se supone que un modelo pueda navegar, descargar archivos o ejecutar GIS sin las herramientas y permisos correspondientes.
+El modelo interpreta datos y propone llamadas a herramientas registradas. El backend valida los argumentos, permisos y límites y ejecuta las operaciones autorizadas. GDAL, QGIS, OpenCV, los conectores de fuentes, las consultas espaciales y el motor histórico realizan cálculos y operaciones deterministas. Una respuesta del modelo no adquiere por sí sola el carácter de fuente histórica. Tampoco se supone que un modelo pueda navegar, descargar archivos o ejecutar GIS sin las herramientas y permisos correspondientes.
 
 ### 6.7 Primer piloto del agente: FMM (1970–1980)
 
@@ -359,9 +361,9 @@ Encargo del piloto:
 
 > Investiga la calle Francesc Martí i Mora (Francisco Martí i Mora) de Palma y su entorno de 300 m entre 1970 y 1980. Busca también evidencias complementarias de 1965–1969 y 1981–1985, separadas del periodo principal. Localiza documentación gráfica, descarga los archivos autorizados, clasifica y georreferencia lo que sea posible, identifica posibles edificios, solares, calles y usos del suelo y explica qué información falta.
 
-El agente debe localizar el trazado y confirmar nombres y variantes históricas o lingüísticas antes de delimitar el área. Buscar referencias a calles colindantes, establecimientos, centros educativos, barrios próximos, cruces y vistas aéreas; considerar imágenes sin el nombre explícito de la calle. Contrastar con fuentes de 1965–1969 y 1981–1985, conservando las fechas reales y etiquetando esas referencias como externas al periodo objetivo. Representar el área mediante un buffer inicial de 300 metros sobre la geometría de la calle en el CRS métrico de trabajo, revisable conforme a cobertura y trazado histórico. Registrar altas, bajas, ampliaciones, demoliciones y cambios de uso o estado entre observaciones, con intervalos de incertidumbre. La fotografía de un edificio posterior no acredita que existiera en 1972.
+El piloto parte de un eje actual revisable; el agente debe contrastar el trazado y los nombres y variantes históricas o lingüísticas. Buscar referencias a calles colindantes, establecimientos, centros educativos, barrios próximos, cruces y vistas aéreas; considerar imágenes sin el nombre explícito de la calle. Contrastar con fuentes de 1965–1969 y 1981–1985, conservando las fechas reales y etiquetando esas referencias como externas al periodo objetivo. Representar el área mediante un buffer inicial de 300 metros sobre la geometría de la calle en el CRS métrico de trabajo, revisable conforme a cobertura y trazado histórico. Registrar altas, bajas, ampliaciones, demoliciones y cambios de uso o estado entre observaciones, con intervalos de incertidumbre. La fotografía de un edificio posterior no acredita que existiera en 1972.
 
-El piloto debe incluir fotografías a pie de calle, ortofotos, planos, prensa histórica, expedientes de obra y documentación vecinal cuando haya disponibilidad. La investigación podrá ser satisfactoria aun sin encontrar fotografías directas, si identifica con precisión las limitaciones y obtiene evidencias alternativas aprovechables. No se han realizado búsquedas ni descargas de este caso todavía.
+El piloto debe incluir fotografías a pie de calle, ortofotos, planos, prensa histórica, expedientes de obra y documentación vecinal cuando haya disponibilidad. La investigación podrá ser satisfactoria aun sin encontrar fotografías directas, si identifica con precisión las limitaciones y obtiene evidencias alternativas aprovechables. Los [pilotos FMM](research/FMM/experimentos-e1-e731.md) ya incluyen búsquedas y un recorte autorizado para investigación interna; sigue sin acreditarse la cobertura del periodo principal.
 
 Estructura orientativa de exportación local, con años exactos solo cuando la evidencia los respalde:
 
@@ -646,7 +648,7 @@ Las fechas sin precisión de día o año no deben falsearse. La procedencia y re
 
 En la API real, área como GeoJSON o ID resuelto a polígono; declarar metros, segundos y altura sobre el terreno. Validar cobertura, geometría y fecha antes de empezar. No codificar estos valores en el motor.
 
-Ejemplo conceptual de CLI (todavía no existe):
+Ejemplo conceptual del flujo futuro, no comandos de la [CLI actual](README.md):
 
 ```bash
 retropalma research agent run --request research.json --provider local --model MODEL_ID
@@ -960,6 +962,8 @@ Estructura orientativa; adaptar tras la prueba técnica para evitar duplicidad e
 
 ### Primero — agente Research
 
+Las casillas reflejan el plan inicial, no el estado de ejecución. Para distinguir lo implementado, los ensayos y lo pendiente, consultar la [especificación de 0A](docs/specs/phase-0a-research-poc.md) y la [nota de FMM](research/FMM/experimentos-e1-e731.md).
+
 - [ ] Crear repositorio mínimo, CLI y estructura del catálogo, evidencias, trabajos y propuestas.
 - [ ] Definir contrato neutral de inferencia, adaptadores OpenAI/Anthropic/Google/local y registro de capacidades; decidir el primer modelo accesible para la prueba.
 - [ ] Implementar orquestador, herramientas de consulta de fuentes y descarga autorizada, persistencia, importación manual y análisis/documentación inicial.
@@ -1023,8 +1027,8 @@ Estructura orientativa; adaptar tras la prueba técnica para evitar duplicidad e
 
 Retropalma no es un generador de vídeos inventados por prompt. Es un sistema de datos, reconstrucción histórica, escena 3D y cámara virtual. Los datos y la arquitectura temporal son el núcleo; el fotorrealismo es el objetivo de presentación.
 
-La prioridad inmediata es **construir y probar el agente de Retropalma Research, independiente de modelo y proveedor, mediante una investigación documental real y evaluable**. El caso FMM de 1970–1980, con entorno inicial de 300 m y contraste 1965–1985, es el piloto acordado. Una vez validado ese primer flujo, demostrar con datos reales que podemos conseguir una imagen y un vuelo corto visualmente convincentes, parametrizables y documentalmente auditables, en el Mac M1 y sin costes obligatorios de software o servicios. El referente de Barcelona 1850 orienta la calidad de esta etapa posterior.
+La prioridad inmediata es **evaluar Research con evidencia geoespacial trazable y revisión humana**, no delegar la reconstrucción en un modelo visual. El caso FMM de 1970–1980, con entorno inicial de 300 m y contraste 1965–1985, es el piloto acordado. Una vez validado ese primer flujo, demostrar con datos reales que podemos conseguir una imagen y un vuelo corto visualmente convincentes, parametrizables y documentalmente auditables, en el Mac M1 y sin costes obligatorios de software o servicios. El referente de Barcelona 1850 orienta la calidad de esta etapa posterior.
 
-El proceso reutilizable se divide en dos módulos: **Retropalma Research**, que investiga, importa, compara, registra incertidumbres y valida datos para una fecha/zona, y **Retropalma Render**, que obtiene una escena y vuelo coherentes a partir de ese dataset. La documentación se obtendrá tanto automáticamente de fuentes autorizadas como mediante archivos y correcciones manuales. Se construirá primero el agente con herramientas existentes, adaptadores independientes de OpenAI, Anthropic, Google y modelos locales, almacenamiento reutilizable y un modo manual sin API comercial obligatoria. Las pruebas del agente preceden al prototipo visual y a la webapp definitiva. Se automatizará de manera progresiva, sin perder control documental. El año, la zona y la escala definitiva de la primera reconstrucción permanecen abiertos.
+El proceso reutilizable se divide en dos módulos: **Retropalma Research**, que investiga, importa, compara, registra incertidumbres y valida datos para una fecha/zona, y **Retropalma Render**, que obtiene una escena y vuelo coherentes a partir de ese dataset. La documentación se obtendrá tanto automáticamente de fuentes autorizadas como mediante archivos y correcciones manuales. El objetivo es mantener un modo manual sin API comercial obligatoria y adaptadores intercambiables. La validación de Research precede a la fase 0B y a la webapp definitiva. Se automatizará de manera progresiva, sin perder control documental. El año, la zona y la escala definitiva de la primera reconstrucción permanecen abiertos.
 
-Aún no se han descargado datos, instalado dependencias, ejecutado benchmarks ni construido una reconstrucción. El presente archivo es el punto de partida para hacerlo, no un informe de implementación completada.
+El siguiente experimento privado propuesto, E7.4, aún no está implementado. Evaluará la legibilidad de la maqueta desde el aire antes de invertir en detalle a pie. No sustituye el cierre de #18, la revisión de derechos, la publicación de un Snapshot ni la prueba audiovisual de 0B.

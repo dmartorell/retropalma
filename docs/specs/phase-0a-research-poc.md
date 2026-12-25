@@ -2,7 +2,7 @@
 
 **Estado:** especificación aprobada
 
-**Revisión:** 21 de diciembre de 2026 · ampliación visual tras [#13](../../research/FMM/veredicto-0a-13.md)
+**Revisión:** 25 de diciembre de 2026 · orientación geoespacial tras los [ensayos FMM](../../research/FMM/experimentos-e1-e731.md). Se conserva la ampliación visual del 21 de diciembre tras [#13](../../research/FMM/veredicto-0a-13.md) y el alcance de las seis verticales.
 
 **Issue canónico:** [#1 — Fase 0A: validar el PoC de Retropalma Research](https://github.com/dmartorell/retropalma/issues/1)
 
@@ -73,11 +73,24 @@ La geometría es una entrada revisable, no una conclusión histórica. El agente
 
 Antes de la ejecución evaluada se preparará una línea base manual pequeña e independiente. El agente no recibirá directamente sus resultados. La línea base no pretende ser exhaustiva: sirve para comprobar hallazgos relevantes, tratamiento de fechas y ausencia de conclusiones incompatibles.
 
-### 3.3 Siguiente piloto: interpretación visual sin texto obligatorio
+### 3.3 Piloto de la vertical 6: interpretación visual sin texto obligatorio
 
 El segundo piloto encontró tres fichas, no tres imágenes utilizables. Priorizar recortes WMS de IDEmallorca (1973 y contraste de 1968) e IDEIB (1984 nominal, con menciones a 1989–90). No exigir un expediente escrito, las tres capas ni un año exacto para iniciar el análisis. El texto autorizado sigue siendo complementario para contrastar nombres, usos y fechas. Una fecha nominal no fecha el fotograma local ni permite inferir vigencia durante una década.
 
 El piloto no depende del cierre de #16. Para evaluar el modelo en FMM basta con disponer de al menos una imagen real del Área autorizada para análisis local, incluso de aportación manual. Si no hay ninguna, completar el informe con los Huecos y alternativas, sin publicar un Snapshot vacío ni declarar evaluada la capacidad visual. Un control sintético o una prueba en otra zona no acreditan cobertura de FMM. No abrir la referencia ni los informes anteriores al agente. Congelar catálogo, pasos y Propuestas antes del contraste humano.
+
+### 3.4 Estado y orientación tras los ensayos de FMM
+
+La [CLI de Research](../../README.md) ya permite buscar fichas, controlar permisos, adquirir recortes WMS, inspeccionar regiones y someter Propuestas visuales a revisión. El [primer intento de #18](../../research/FMM/veredicto-0a-18.md) no analizó imágenes. Tras revisar los [permisos por capa](../../research/FMM/permisos-imagenes.md), la repetición con una imagen real de IDEIB dejó tres Propuestas internas pendientes en el registro congelado. No acredita fecha, cobertura de 1970–1980 ni derecho de publicación. Sigue pendiente evaluar #18 según §17.
+
+Los ensayos posteriores de segmentación, cruce de capas, maqueta 3D y diario de testimonios fueron **privados y externos a Research**. No son conectores, herramientas ni modos de la CLI. No añaden una vertical, no sustituyen el piloto ciego y no cambian los criterios de aceptación. No entregar la nota de ensayos al agente de una ejecución ciega.
+
+Para orientar la investigación y la revisión manual, incluida la selección de datos útiles para un futuro sobrevuelo:
+
+1. **Localizar ocupación por corte.** Usar geometrías históricas cuando existan. La Carta Històrica de Palma puede agrupar una manzana y no ofrece un corte comparable de 1970–1980. Buscar ortofotos autorizadas y documentación fechada; registrar cobertura, precisión, derechos y dependencia entre fuentes. Ni el selector de año ni el título de la capa fechan una Observación.
+2. **Proponer correspondencias.** Contrastar con Catastro vigente (huellas agregadas, partes y plantas) y OSM como referencia actual. Revisar escala, desplazamientos, bordes y relaciones de uno a muchos. Ningún solape acredita identidad o continuidad; una diferencia no demuestra derribo. La IA puede sugerir qué revisar, no resolverlo por autoridad.
+3. **Revisar por atributo.** Separar ocupación, forma y altura, con su justificación e incertidumbre. Una manzana cartografiada no determina la silueta de cada edificio. Ni los años extremos de las unidades catastrales ni el número actual de plantas fechan o miden un volumen histórico. Un recuerdo orienta la búsqueda sin verificar por sí solo fechas y cotas. Conservar el Hueco cuando no se pueda resolver.
+4. **Distinguir uso documental y audiovisual.** Según el [ADR 0004](../adr/0004-historically-grounded-audiovisual-recreation.md), mantener la Observación acotada a su Evidencia. Una hipótesis entre cortes o una extrusión estimada no se publica como Observación en 0A. Para valorar utilidad futura, priorizar trazado, manzanas, cubiertas y siluetas visibles desde el aire sobre detalle de fachada o recorrido a pie. Ni volar ni caminar forman parte de esta fase.
 
 ## 4. Persistencia y artefactos
 

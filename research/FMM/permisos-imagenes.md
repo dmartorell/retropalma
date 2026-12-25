@@ -2,7 +2,15 @@
 
 Comprobación de metadatos públicos: 2026-12-21 UTC. Punto de partida: [fichas de #11](../../README.md#fichas-cartográficas-de-mallorca-11), [WMS de #14](../../README.md#recortes-wms-del-área-aprobada-14) y [Área de investigación FMM v1](v1/input/area.geojson). No se consultó la línea base reservada. No se solicitó ningún `GetMap`, descargó ninguna imagen ni ejecutó ningún modelo. Las solicitudes de abajo están sin enviar. No consta denegación expresa.
 
-## Registro por servicio y capa
+## Revisión para #18 · 21-12-2026 UTC
+
+Para `imatges/GOIB_Ortofoto_1984_IB`, capa `0` únicamente, esta decisión sustituye el tratamiento `reference_only` de #16 para **investigación interna**. La [ficha del titular](https://ideib.caib.es/geoserveis/rest/services/imatges/GOIB_Ortofoto_1984_IB/MapServer/info/iteminfo?f=pjson) permite descarga e identifica CC BY-SA. El [WMS](https://ideib.caib.es/geoserveis/services/imatges/GOIB_Ortofoto_1984_IB/MapServer/WMSServer?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities) confirma `Attribution-ShareAlike (by-sa)`. [Creative Commons](https://creativecommons.org/course/cc-cert-edu/unit-3-anatomy-of-a-cc-license/3-3-license-types/) explica que BY-SA permite usar y adaptar y que compartir igual se aplica al distribuir adaptaciones. Es una interpretación operativa de la licencia publicada, no un permiso individual nuevo. No inferir versión.
+
+- Registrar `local_research` para adquirir y conservar localmente. Vincular una segunda declaración al `evidence_id` con `analysis`, `derivatives` e `internal_proposals` para enmascarar, inferir sin red y revisar localmente. Sin `publish_data`, distribución, entrenamiento ni transferencia externa. Verificar de nuevo las condiciones antes de cada adquisición.
+- Conservar la fuente, fecha, titular (Administración de la Comunidad Autónoma de las Illes Balears), crédito `Mapa de fons: Orto 1984 - www.icgib.org - scne.es`, crédito de capa `SITIBSA - scne.es` y cambios realizados. Resolver versión y atribución antes de considerar publicación. Mantener sin asignar la fecha conflictiva 1984 / 1989–90.
+- Preparación separada de #18: `job crop` recibió 1.180.047 bytes en dos peticiones. PNG de 1.169.371 bytes, SHA-256 `3a4e024a604850d5d6842c2ed5048d50567114603e3acb20fa495e2dfac6fe17`, 1024 × 1024 en EPSG:4326. Con `job visual-rights` se habilitó la vista interna. `job regions` enumeró 13 regiones y `--preview` produjo un PNG de la ventana `[512,512,256,256]`. No es inferencia ni acredita fecha o cobertura histórica. No reutilizar este catálogo en el piloto.
+
+## Registro original de #16 por servicio y capa
 
 | Prioridad y fecha | Servicio / capa WMS | Autoridad y procedencia | Licencia, atribución y restricciones observadas |
 | --- | --- | --- | --- |
@@ -16,7 +24,7 @@ Comprobación de metadatos públicos: 2026-12-21 UTC. Punto de partida: [fichas 
 | `foto1968` | No acreditado | No acreditado | No acreditado | No acreditado | No acreditado |
 | IDEIB `0` | Descarga anunciada para el servicio. Pendiente documentar condiciones aplicables al recorte de la capa. | Pendiente confirmar alcance | CC BY-SA anunciada. Pendientes versión y condiciones concretas. | Pendiente confirmar alcance | El anuncio de publicación del mapa no resuelve las condiciones para publicar Observaciones derivadas. |
 
-## Decisión para el operador
+## Decisión original de #16 (sustituida para IDEIB `0` por #18)
 
 - De momento, mantener las tres fichas como `reference_only` mediante `rp job reference ID_ENCARGO ID_CANDIDATO`. No emitir un `--grant` ni hacer `GetMap` sin acreditar adquisición y conservación del recorte. La referencia pública no sustituye esa autorización.
 - Cuando se acredite adquisición, registrar la referencia al documento o respuesta, fecha, autoridad, licencia, atribución y usos aprobados o denegados para ese servicio y capa. Usar el [flujo de #14](../../README.md#recortes-wms-del-área-aprobada-14) con `--grant` y `--authorize`. `local_research` habilita la adquisición, no la inferencia. Conservar comprobantes privados, permisos e imágenes fuera del repositorio. No transferir imágenes a terceros ni a servicios remotos.

@@ -214,7 +214,7 @@ rp job regions 1 42 --region "$REGION" --preview
 
 #### Comprobación real fuera de CI (procedimiento, no resultado)
 
-En un workspace separado, usa una adquisición autorizada y los pesos 4B locales de [#21](research/vision-comparison.md), revisión `2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b`. Prepara el entorno y comprueba memoria y disco según ese protocolo. En M1, con la red bloqueada, sustituye el `run` simulado por:
+En un workspace separado, usa una adquisición autorizada y los pesos 4B locales de [#21](research/vision-comparison.md), revisión `2fd8dacbdb8f1e54b8c005f081ec5bf79c56376b`. Prepara el entorno de #21. Para #18 aplica el [control de memoria y disco con supervisión](research/vision-protocol.md#preparación-y-ejecución-de-18-en-m1) antes y durante la inferencia. En M1, con la red bloqueada, sustituye el `run` simulado por:
 
 ```sh
 sandbox-exec -p '(version 1)(allow default)(deny network*)' env HF_HUB_OFFLINE=1 \
